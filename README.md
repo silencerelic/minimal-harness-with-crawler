@@ -127,9 +127,9 @@ DEEPSEEK_API_KEY=... pnpm acd "..."
 不带任务文本运行 `pnpm acd`，在 TTY 中会启动全屏 TUI；`--plain`（或 `ACD_PLAIN=1`）
 使用行式 REPL，输出被重定向或通过管道输入时也会自动回退到行式模式。
 
-![TUI 视觉稿](report-assets/tui-preview.png)
+![信息抓取展示](report-assets/example.png)
 
-![Q弹发送视觉稿](report-assets/tui-bounce.gif)
+![抓取后保存对话文件和爬取的数据记录]()
 
 实际终端渲染是文本单元格近似：左上角为品牌和模型状态，中间是对话流，用户消息右对齐成
 气泡，助手回答和工具调用按顺序展开；底部是输入框、发送按钮和状态栏。发送时输入框边框
