@@ -1,0 +1,131 @@
+# Seed (Doubao) chat preset.
+#
+# This is a complete, standalone profile: no inheritance or patching. It mounts
+# the Seed model adapter plus the standard tools, web providers, crawl service,
+# and filesystem. `model` must be a real Ark model or endpoint id.
+#
+# Use with: pnpm acd --preset chat.seed
+# Requires: ARK_API_KEY for the model, DEEPSEEK_API_KEY for web search.
+
+# Minimal headless profile.
+#
+# This file is the complete Cordis tree. Rows are ordered for
+# readability only: activation follows declared `inject` dependencies, so a
+# consumer waits for the service it names instead of relying on row order.
+#
+# Every row is replaceable. To change a capability, point its id at another
+# plugin implementation; the agent loop and the tool-facing contracts do not
+# change.
+
+- id: timer
+  name: '@deepseek-ai/cordis-plugin-timer'
+
+# --- Model access -----------------------------------------------------------
+
+- id: llm
+  name: '../lib/core/llm/index.js'
+
+- id: llm-seed
+  name: '../lib/plugins/providers/seed/index.js'
+  config:
+    apiKeyEnv: ARK_API_KEY
+    baseURL: https://ark.cn-beijing.volces.com/api/v3
+    model: doubao-seed-1-6-250615
+
+# --- Session, prompt, tools, agent -----------------------------------------
+
+- id: session
+  name: '../lib/core/session/index.js'
+
+- id: system-prompt
+  name: '../lib/core/system-prompt/index.js'
+  config:
+    persona: You are a minimal crawler agent. Use the available tools and cite sources.
+
+- id: tools
+  name: '../lib/core/tools/index.js'
+
+- id: agent
+  name: '../lib/core/agent/index.js'
+
+- id: agent-loop
+  name: '../lib/core/agent-loop/index.js'
+  config:
+    maxSteps: 16
+
+# --- Web capability seam ----------------------------------------------------
+
+- id: web
+  name: '../lib/core/web/index.js'
+  config:
+    searchProvider: deepseek
+    fetchProvider: http
+
+- id: web-search-deepseek
+  name: '../lib/plugins/websearch/deepseek/index.js'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: https://api.deepseek.com/anthropic/v1
+    model: deepseek-v4-flash
+    maxUses: 5
+
+- id: web-fetch-http
+  name: '../lib/plugins/providers/web-fetch-http/index.js'
+  config:
+    timeoutMs: 30000
+    maxBodyChars: 100000
+
+# Optional: switch `fetchProvider` above to `firecrawl` to handle JS/anti-bot
+# pages. The key is optional; without it Firecrawl uses its anonymous limit.
+- id: web-fetch-firecrawl
+  name: '../lib/plugins/providers/web-fetch-firecrawl/index.js'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseURL: https://api.firecrawl.dev/v2
+    timeoutMs: 60000
+    maxBodyChars: 100000
+    onlyMainContent: false
+    waitForMs: 0
+    maxAgeMs: 0
+
+- id: tool-web
+  name: '../lib/plugins/tools/web/index.js'
+  config:
+    search: true
+    fetch: true
+
+# --- Crawl capability -------------------------------------------------------
+
+- id: crawl
+  name: '../lib/core/crawl/index.js'
+  config:
+    outputDir: data
+    concurrency: 4
+    maxPages: 40
+    maxDepth: 1
+    perHostDelayMs: 1000
+    timeoutMs: 20000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8
+
+- id: tool-crawl
+  name: '../lib/plugins/tools/crawl/index.js'
+  config:
+    summarySources: 5
+
+# --- Filesystem capability seam --------------------------------------------
+
+- id: fs
+  name: '../lib/core/fs/index.js'
+  config:
+    provider: local
+
+- id: fs-local
+  name: '../lib/plugins/providers/fs-local/index.js'
+
+- id: tool-fs
+  name: '../lib/plugins/tools/fs/index.js'
+  config:
+    read: true

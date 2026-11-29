@@ -1,0 +1,42 @@
+# Model-free crawl profile.
+#
+# Used by `acd crawl <topic>`: no model adapter, session log, agent loop, or
+# model-visible tools are mounted. Crawl seeds come from Brave Search, pages
+# are fetched over HTTP, and every record is written to a JSONL data asset.
+#
+# This is a separate profile rather than a disabled slice of `cordis.yml` so
+# crawling needs only BRAVE_SEARCH_API_KEY, not a model credential.
+
+- id: web
+  name: './lib/core/web/index.js'
+  config:
+    searchProvider: brave
+    fetchProvider: http
+
+- id: web-search-brave
+  name: './lib/plugins/websearch/brave/index.js'
+  config:
+    apiKeyEnv: BRAVE_SEARCH_API_KEY
+    baseURL: https://api.search.brave.com/res/v1
+    count: 10
+    safesearch: moderate
+
+- id: web-fetch-http
+  name: './lib/plugins/providers/web-fetch-http/index.js'
+  config:
+    timeoutMs: 30000
+    maxBodyChars: 100000
+
+- id: crawl
+  name: './lib/core/crawl/index.js'
+  config:
+    outputDir: data
+    concurrency: 4
+    maxPages: 100
+    maxDepth: 2
+    perHostDelayMs: 1000
+    timeoutMs: 20000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8

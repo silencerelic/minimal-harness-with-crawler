@@ -1,0 +1,14 @@
+node_modules/
+lib/
+dist/
+tests/output/*
+!tests/output/.gitkeep
+data/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+ScreenShot_*.jpg
+report-assets/*
+!report-assets/tui-preview.png
+!report-assets/tui-bounce.gif

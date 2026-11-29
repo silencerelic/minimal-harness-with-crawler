@@ -1,0 +1,36 @@
+{
+  "name": "agent-crawler-demo",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Minimal Cordis agent harness with web search, web fetch, topic crawling, and file read tools",
+  "type": "module",
+  "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "bin": {
+    "acd": "bin/acd.js"
+  },
+  "main": "lib/main.js",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --pretty",
+    "clean": "tsc -b --clean",
+    "test": "pnpm build && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=tests/output/test-run.txt tests/*.test.mjs",
+    "acd": "node --env-file-if-exists=.env bin/acd.js",
+    "crawl:view": "node scripts/crawl-summary.mjs",
+    "chat:trace": "node scripts/chat-trace.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "4.0.6-alpha.1",
+    "@deepseek-ai/cordis-plugin-timer": "1.1.8-alpha.1",
+    "@deepseek-ai/schemastery": "3.18.6-alpha.1",
+    "js-yaml": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.2"
+  }
+}

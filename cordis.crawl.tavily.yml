@@ -1,0 +1,45 @@
+# Crawl profile with Tavily search and Firecrawl scraping.
+#
+# Used by `acd crawl --preset crawl.tavily <topic>`. Search consumes
+# TAVILY_API_KEY; scraping goes through Firecrawl, whose key is optional.
+# The crawl service still owns dedupe, same-site following, extraction, the
+# quality gate, and JSONL provenance.
+
+- id: web
+  name: './lib/core/web/index.js'
+  config:
+    searchProvider: tavily
+    fetchProvider: firecrawl
+
+- id: web-search-tavily
+  name: './lib/plugins/websearch/tavily/index.js'
+  config:
+    apiKeyEnv: TAVILY_API_KEY
+    baseURL: https://api.tavily.com
+    searchDepth: advanced
+    maxResults: 8
+
+- id: web-fetch-firecrawl
+  name: './lib/plugins/providers/web-fetch-firecrawl/index.js'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseURL: https://api.firecrawl.dev/v2
+    timeoutMs: 60000
+    maxBodyChars: 100000
+    onlyMainContent: false
+    waitForMs: 0
+    maxAgeMs: 0
+
+- id: crawl
+  name: './lib/core/crawl/index.js'
+  config:
+    outputDir: data
+    concurrency: 4
+    maxPages: 40
+    maxDepth: 1
+    perHostDelayMs: 1000
+    timeoutMs: 20000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8

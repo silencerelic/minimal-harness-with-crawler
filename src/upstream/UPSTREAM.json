@@ -1,0 +1,24 @@
+{
+  "repository": "https://github.com/deepseek-ai/deepseek-harness",
+  "commit": "fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159",
+  "commitDate": "2026-11-04T16:40:00+08:00",
+  "ref": "master",
+  "packageVersion": "0.2.2-rc.1",
+  "vendoredAt": "2026-11-05",
+  "license": "MIT",
+  "layout": "Flattened snapshot: each upstream package's src/*.ts is copied directly into src/upstream/<module>/ with no nested src/ level.",
+  "modules": {
+    "llm": "packages/llm/llm/src",
+    "scope": "packages/core/scope/src",
+    "session": "packages/core/session/src",
+    "system-prompt": "packages/core/system-prompt/src",
+    "tools": "packages/core/tools/src"
+  },
+  "removedModules": {
+    "agent": "packages/core/agent/src",
+    "agent-loop": "packages/core/agent-loop/src"
+  },
+  "removalReason": "Removed on 2026-11-09: the running src/core/agent and src/core/agent-loop already implement this seam, and keeping a second agent implementation in the read-only snapshot made the build boundary ambiguous.",
+  "excludedFromBuild": true,
+  "exclusionReason": "Imports still use upstream package specifiers (@deepseek-ai/dsh-*, @earendil-works/pi-ai, zod, ...) that this demo does not install; the snapshot is reference material until it is adapted seam by seam."
+}

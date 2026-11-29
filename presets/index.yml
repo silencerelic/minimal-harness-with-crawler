@@ -1,0 +1,28 @@
+# Additive preset registry. Existing root profiles remain the source of truth
+# for the default and crawl configurations; no files are moved or rewritten.
+default: chat.deepseek
+presets:
+  chat.deepseek:
+    file: ../cordis.yml
+    description: DeepSeek 对话（默认）
+    requires: [DEEPSEEK_API_KEY]
+  chat.seed:
+    file: chat.seed.yml
+    description: Seed/豆包对话
+    requires: [ARK_API_KEY, DEEPSEEK_API_KEY]
+  crawl.brave:
+    file: ../cordis.crawl.yml
+    description: Brave 搜索 + HTTP 抓取
+    requires: [BRAVE_SEARCH_API_KEY]
+  crawl.deepseek:
+    file: ../cordis.crawl.deepseek.yml
+    description: DeepSeek 搜索 + HTTP 抓取
+    requires: [DEEPSEEK_API_KEY]
+  crawl.firecrawl:
+    file: ../cordis.crawl.firecrawl.yml
+    description: DeepSeek 搜索 + Firecrawl 抓取
+    requires: [DEEPSEEK_API_KEY]
+  crawl.tavily:
+    file: ../cordis.crawl.tavily.yml
+    description: Tavily 搜索 + Firecrawl 抓取
+    requires: [TAVILY_API_KEY]
