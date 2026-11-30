@@ -14,7 +14,7 @@
 - **事件是扩展点**：事件通过 TypeScript declaration merging 声明，并用 `emit` / `waterfall` / `serial` / `bail` 区分分发语义。
 - **模型可见即已记录**：任何进入模型请求的内容都必须能从会话日志重建。
 
-> **当前状态：最小可用实现。** 九个服务、四个面向模型的工具（`web_search`、`web_fetch`、`read`、`crawl_topic`）、DeepSeek 与 Seed（豆包）两个模型适配器、HTTP 抓取与 Firecrawl 抓取、DeepSeek 原生搜索、Brave 与 Tavily 三个搜索 provider、带来源溯源的 JSONL 爬取数据资产、本地文件系统，以及带全屏 TUI、行式 REPL 和一次性任务三种模式的 `acd` 启动器都已接通。`pnpm test` 的 146 个行为测试全部离线通过；并已用《影之刃零》完成一次真实主题爬取（40 页）。
+> **当前状态：最小可用实现。** 九个服务、四个面向模型的工具（`web_search`、`web_fetch`、`read`、`crawl_topic`）、DeepSeek 与 Seed（豆包）两个模型适配器、HTTP 抓取与 Firecrawl 抓取、DeepSeek 原生搜索、Brave 与 Tavily 三个搜索 provider、可选的 Tavily + DeepSeek 多 backend 搜索融合（RRF/merge）、带来源溯源的 JSONL 爬取数据资产、本地文件系统，以及带全屏 TUI、行式 REPL 和一次性任务三种模式的 `acd` 启动器都已接通。`pnpm test` 的 164 个行为测试全部离线通过；并已用《影之刃零》完成一次真实主题爬取（40 页）。
 
 ## 能力
 
@@ -87,6 +87,8 @@ agent-crawler-demo/
 ├── cordis.crawl.deepseek.yml   # 无模型 profile：DeepSeek 搜索 + HTTP 抓取 + 爬取
 ├── cordis.crawl.firecrawl.yml  # 无模型 profile：DeepSeek 搜索 + Firecrawl 抓取 + 爬取
 ├── cordis.crawl.tavily.yml     # 无模型 profile：Tavily 搜索 + Firecrawl 抓取 + 爬取
+├── cordis.fusion.yml           # 完整 profile：Tavily + DeepSeek 搜索融合 + Firecrawl 抓取
+├── cordis.crawl.fusion.yml     # 无模型 profile：Tavily + DeepSeek 搜索融合 + Firecrawl 抓取
 ├── package.json
 ├── tsconfig.base.json          # 共享严格编译选项
 ├── tsconfig.json               # rootDir: src, outDir: lib
@@ -97,7 +99,7 @@ agent-crawler-demo/
 
 ```sh
 pnpm install
-cp .env.example .env   # 填入 DEEPSEEK_API_KEY（以及可选的 BRAVE_SEARCH_API_KEY）
+cp .env.example .env   # 默认需要 DEEPSEEK_API_KEY 与 TAVILY_API_KEY
 pnpm build             # tsc -b
 pnpm test              # 构建后运行 tests/ 下的测试，报告同时写入 tests/output/test-run.txt
 ```
@@ -149,13 +151,33 @@ DEEPSEEK_API_KEY=... pnpm acd "..."
 | `/help` | 显示帮助 |
 | `/history` | 选择并打开已保存的对话 |
 | `/clear` | 结束当前会话，创建新会话和新 Agent |
-| `/provider` | 查看搜索/抓取 provider；`/provider search <id>`、`/provider fetch <id>` 立即切换 |
+| `/provider` | 查看搜索/抓取 provider；`/provider search <id>[,<id>...]`、`/provider fetch <id>` 立即切换 |
 | `/exit`、`/quit` | 退出 |
 
 `/provider` 只在当前 profile **已挂载**的 provider 之间切换，立即生效且不重启，
 影响后续 `web_search`、`web_fetch` 和 `crawl_topic`。默认 `cordis.yml` 注册了
 Tavily/DeepSeek 搜索与 Firecrawl/HTTP 抓取；要加入 Brave，需先挂载
-`web-search-brave` 行并提供 `BRAVE_SEARCH_API_KEY`。
+`web-search-brave` 行并提供 `BRAVE_SEARCH_API_KEY`。逗号列表启用运行时融合：
+
+```text
+/provider search tavily,deepseek
+```
+
+融合会并行查询每个 backend，按规范化 URL 去重，默认用 RRF 排序，并在结果中标注
+哪些来源被多个 backend 同时返回。单个 backend 失败不会丢掉其他结果；工具输出会附带
+`(partial: …)` 说明。
+
+要固定使用融合，挂载 [`cordis.fusion.yml`](cordis.fusion.yml) 或启动 preset：
+
+```sh
+pnpm acd --preset chat.fusion
+pnpm acd crawl --preset crawl.fusion "影之刃零"
+```
+
+融合是显式 opt-in：每条 `web_search` 查询都会产生 N 次后端调用，成本随 backend
+数量线性增长。
+
+![运行时切换搜索 provider](report-assets/backend.png)
 
 取消是协作式的：已经发送的模型请求可能仍会计费；已经提交的 tool call 会先补齐一条
 “cancelled” 工具结果，再结束本轮，保证会话历史仍能作为下一次模型请求的合法输入。
@@ -284,6 +306,16 @@ TAVILY_API_KEY=... FIRECRAWL_API_KEY=... pnpm acd crawl "影之刃零" --preset 
 默认 `cordis.yml` 的搜索 provider 是 Tavily（`searchProvider: tavily`）。要换成
 Brave 或 DeepSeek，挂载对应插件行并把 `searchProvider` 改成 `brave` / `deepseek`。
 
+多 backend 融合爬取用 [`cordis.crawl.fusion.yml`](cordis.crawl.fusion.yml)：Tavily
+与 DeepSeek 并行供种，RRF 合并后交给 Firecrawl 抓取：
+
+```sh
+TAVILY_API_KEY=... DEEPSEEK_API_KEY=... pnpm acd crawl "影之刃零" --preset crawl.fusion
+```
+
+文档记录的 `discoveredBy` 会写明哪些 backend 首次发现该 URL；某个 backend 失败时，
+其余 backend 的种子仍会继续抓取，失败写入带 `provider` 的 `search-failure` 记录。
+
 ### 查看爬取数据（中文）
 
 `pnpm crawl:view` 会读取 `data/` 下最新的 JSONL，用中文标签输出标题、来源、
@@ -320,7 +352,9 @@ provider 等都返回带 `code` 的 `HarnessError`。
   可换成 DeepSeek Anthropic 兼容端点的原生 `web_search` 工具（从
   `web_search_tool_result` 与引用块中提取结果），或 Brave Web Search API
   （`/res/v1/web/search`，映射 `web.results`）。三者未返回结果时都报
-  `WEB_SEARCH_NO_RESULTS`。
+  `WEB_SEARCH_NO_RESULTS`。`searchProviders` 配置启用融合：有界并发扇出、
+  规范化 URL 去重、`merge` 或 `rrf` 排序、每 backend 超时、部分失败诊断和
+  `foundBy` 溯源；全部失败报 `WEB_SEARCH_ALL_FAILED`。
 - **网页抓取**：HTTP provider 手动跟随重定向、限制字节/字符数、按内容类型区分
   HTML 与纯文本；Firecrawl provider 调用 `/v2/scrape` 处理 JS/反爬页面，返回 HTML
   并保留元数据。两者都把目标页非 2xx 作为结果返回而不是抛出。
@@ -349,7 +383,7 @@ provider 等都返回带 `code` 的 `HarnessError`。
    OpenAI 兼容传输。
 3. `core/tools`：作用域注册表、`tools/pre-execute` → `execute` → `post-execute` 管线。
 4. `core/agent` + `core/agent-loop`：turn/step 生命周期、工具调用循环、失败关闭日志。
-5. `core/web` + 五个 provider：DeepSeek / Brave / Tavily 搜索与 HTTP / Firecrawl 抓取，provider 选择与可用的结构化错误。
+5. `core/web` + 五个 provider：DeepSeek / Brave / Tavily 搜索与 HTTP / Firecrawl 抓取，单选与多 backend 融合（RRF/merge）、部分失败诊断和可用的结构化错误。
 6. `core/fs` + `providers/fs-local`：路径解析与读取窗口。
 7. `plugins/tools/web` + `plugins/tools/fs`：工具 schema、校验、输出渲染。
 8. `app`：profile 装载、全屏 TUI、行式 REPL、一次性 headless 运行、转录打印，以及 `acd crawl` 无模型直连爬取。

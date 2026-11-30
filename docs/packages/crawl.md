@@ -31,8 +31,15 @@ Guarantees:
   solves login walls.
 - Per-URL failures become JSONL failure records instead of aborting the batch.
 - Document records carry `url`, `finalUrl`, `fetchedAt`, SHA-256 `contentHash`,
-  title, text, links, depth, query, and optional metadata.
+  title, text, links, depth, query, and optional metadata. Seeds discovered by
+  fused search also carry `discoveredBy`, the backend ids that returned the
+  URL; single-provider seeds and followed links omit it.
 - Search failures are recorded separately and do not hide partial results.
+  With fused search, a failed backend writes one `search-failure` record with
+  its `provider` id while the successful backends still supply seeds. A total
+  query failure writes one record without `provider`.
+- `scripts/crawl-summary.mjs` prints `discoveredBy` for documents and the
+  provider id for partial search failures.
 
 The service is also the entry point for `acd crawl <topic>`, which mounts the
 model-free profile `cordis.crawl.yml` and calls `run()` directly; the model

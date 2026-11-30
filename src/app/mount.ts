@@ -11,6 +11,7 @@ import type { Context, Plugin } from '@deepseek-ai/cordis'
 import yaml from 'js-yaml'
 import { HarnessError } from '../core/error/index.ts'
 import { isRecord } from '../core/util/guards.ts'
+import { WebRuntime } from '../core/web/index.ts'
 
 /** One plugin row from the Cordis config. */
 interface EntrySpec {
@@ -49,6 +50,11 @@ export async function mountTree(ctx: Context, configPath: string): Promise<void>
     const plugin = selectPlugin(namespace, entry.name)
     await ctx.plugin(plugin, entry.config)
   }
+
+  // Provider plugins register after `ctx.web`; validate configured ids once the
+  // whole tree is live so a typo fails at startup instead of mid-turn.
+  const web: unknown = ctx.get('web')
+  if (web instanceof WebRuntime) web.validate()
 }
 
 /** Resolve relative plugin rows against the config file, not this module. */

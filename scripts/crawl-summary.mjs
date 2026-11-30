@@ -78,6 +78,9 @@ function printDocument(record, index, full) {
   console.log(`    来源：${record.siteName || hostname(record.url)}`)
   if (record.publishedAt !== undefined) console.log(`    发布：${record.publishedAt}`)
   console.log(`    抓取：${formatTime(record.fetchedAt)}`)
+  if (Array.isArray(record.discoveredBy) && record.discoveredBy.length > 0) {
+    console.log(`    发现来源：${record.discoveredBy.join(', ')}`)
+  }
   console.log(`    页面：${record.url}`)
   if (record.contentHash !== undefined) console.log(`    哈希：${record.contentHash}`)
   if (text.length > 0) {
@@ -105,6 +108,7 @@ function printFailures(fetchFailures, searchFailures) {
   }
   for (const record of searchFailures) {
     console.log(`[搜索失败] 查询：${record.query}`)
+    if (typeof record.provider === 'string') console.log(`    Provider：${record.provider}`)
     console.log(`    原因：${record.error}`)
     console.log(`    时间：${formatTime(record.failedAt)}`)
     console.log('')

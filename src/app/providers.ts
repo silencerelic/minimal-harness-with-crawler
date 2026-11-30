@@ -6,9 +6,9 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '../core/error/index.ts'
-import type { WebProviderSelection } from '../core/web/index.ts'
+import type { WebProviderSelection, WebSearchStrategy } from '../core/web/index.ts'
 
-const USAGE = '用法：/provider、/provider search <id> 或 /provider fetch <id>'
+const USAGE = '用法：/provider、/provider search <id>[,<id>...] 或 /provider fetch <id>'
 
 /**
  * Apply one `/provider` command.
@@ -26,8 +26,9 @@ export function handleProviderCommand(ctx: Context, rest: string): string {
     throw new HarnessError(USAGE, 'PROVIDER_COMMAND_INVALID')
   }
   if (capability === 'search') {
-    ctx.web.selectSearchProvider(id)
-    return `搜索 provider 已切换为 ${id}。`
+    const ids = id.split(',').map((part) => part.trim())
+    ctx.web.selectSearchProviders(ids)
+    return `搜索 provider 已切换为 ${ids.join(' + ')}。`
   }
   if (capability === 'fetch') {
     ctx.web.selectFetchProvider(id)
@@ -45,25 +46,35 @@ export function handleProviderCommand(ctx: Context, rest: string): string {
  * @returns a multi-line summary.
  */
 export function describeProviders(ctx: Context): string {
+  const search = ctx.web.searchSelection()
   return [
-    `搜索：${selectionLabel(ctx.web.listSearchProviders())}`,
+    `搜索：${selectionLabel(ctx.web.listSearchProviders(), search.ids, search.strategy)}`,
     `抓取：${selectionLabel(ctx.web.listFetchProviders())}`,
     USAGE,
   ].join('\n')
 }
 
 /** Format one capability's selected and available providers. */
-function selectionLabel(entries: readonly WebProviderSelection[]): string {
+function selectionLabel(
+  entries: readonly WebProviderSelection[],
+  activeIds: readonly string[] = [],
+  strategy?: WebSearchStrategy,
+): string {
   if (entries.length === 0) return '没有已挂载的 provider'
 
-  const selected = entries.find((entry) => entry.selected)
+  const selectedIds = activeIds.length > 0
+    ? activeIds
+    : entries.filter((entry) => entry.selected).map((entry) => entry.id)
+  const active = entries.filter((entry) => selectedIds.includes(entry.id))
   const usable = entries.filter((entry) => entry.available).map((entry) => entry.id)
   const unavailable = entries.filter((entry) => !entry.available).map((entry) => entry.id)
-  const head = selected !== undefined
-    ? selected.id
-    : usable.length === 1 ? `${usable[0]}（自动）`
-      : usable.length === 0 ? '未选择'
-        : '未选择（多个可用）'
+  const head = active.length > 1
+    ? `${active.map((entry) => entry.id).join(' + ')}（${strategy ?? 'merge'}）`
+    : active.length === 1
+      ? active[0]!.id
+      : usable.length === 1 ? `${usable[0]}（自动）`
+        : usable.length === 0 ? '未选择'
+          : '未选择（多个可用）'
 
   const parts = [head, `可用：${usable.length === 0 ? '无' : usable.join(', ')}`]
   if (unavailable.length > 0) parts.push(`不可用：${unavailable.join(', ')}`)

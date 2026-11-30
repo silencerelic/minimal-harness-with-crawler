@@ -13,7 +13,7 @@
 - 运行时与 DSH 对齐：`@deepseek-ai/cordis@4.0.6-alpha.1`
 - 已有九个服务接缝与四个模型可见工具：`web_search`、`web_fetch`、`read`、`crawl_topic`
 - 已打通 CLI、模型适配器、搜索/抓取 provider、会话日志与 turn 循环
-- 63 个离线行为测试全部通过
+- 164 个离线行为测试全部通过
 
 本项目在该基线上扩展为“深度网络信息爬取 + 事件逻辑归因”Agent，而不是
 另起一套独立框架。
@@ -131,6 +131,7 @@ M-001 已落地的部分：
 |---|---|---|
 | `src/core/extract` | 已实现 | 规则解析标题、正文、元数据、链接；URL 规范化 |
 | `src/core/crawl` | 已实现 | 规则查询、搜索种子、有界并发、同站深度 1、去重、按域限速、JSONL |
+| `src/core/web` | 已实现 | 搜索/抓取接缝；多 backend 融合（RRF/merge）、URL 去重、超时、部分失败诊断与 `foundBy` 溯源 |
 | `src/plugins/tools/crawl` | 已实现 | 模型可见的 `crawl_topic` 工具、摘要与提示词分段 |
 | `src/plugins/websearch/brave` | 已实现 | Brave Web Search provider；`acd crawl` 不经过模型获取种子 |
 | `src/plugins/websearch/tavily` | 已实现 | Tavily Search provider；默认对话 profile 的搜索接缝，另有 `crawl.tavily` 无模型 profile |
@@ -147,7 +148,9 @@ M-001 配置与行为：
   `cordis.crawl.deepseek.yml`（只需 `DEEPSEEK_API_KEY`）或
   `cordis.crawl.firecrawl.yml`（DeepSeek 搜索 + Firecrawl 抓取，Firecrawl key 可省略）
   或 `cordis.crawl.tavily.yml`（Tavily 搜索 + Firecrawl 抓取，需要
-  `TAVILY_API_KEY`）。
+  `TAVILY_API_KEY`）。需要多 backend 融合时使用 `cordis.crawl.fusion.yml`
+  或完整 profile `cordis.fusion.yml`，同时需要 `TAVILY_API_KEY` 与
+  `DEEPSEEK_API_KEY`。
 - 默认每任务最多 40 篇成功文档；全局并发 4；同站请求串行且间隔 1 秒。
 - 查询模板：`{topic}`、最新消息、官方、新闻、评测。
 - 同站链接最多跟进 1 层；链接数、正文长度、单请求超时均有上限。
@@ -215,6 +218,7 @@ pnpm acd "用 crawl_topic 抓取《影之刃零》的最新信息"
 | 2026-11-02 | 在现有 Cordis 项目内扩展，不另起框架 | 复用服务接缝、工具管线与离线测试体系 |
 | 2026-11-02 | 首批只做公开网页、几十页、规则抽取、JSONL | 控制范围，先验证抓取与溯源闭环 |
 | 2026-11-02 | M-001 采用 `ctx.crawl` 服务 + `crawl_topic` 工具 | 保持服务接缝与工具角色分离 |
+| 2026-11-30 | 多 backend 搜索融合放在 `core/web` 接缝，显式配置 `searchProviders` | 融合是注册表策略而非 provider I/O；工具与 crawl 无需各自实现；默认 profile 保持单选以控制成本 |
 
 ## 11. 待确认问题
 

@@ -132,3 +132,21 @@ test('cordis.crawl.tavily.yml mounts the Tavily + Firecrawl crawl tree', async (
     './lib/core/crawl/index.js',
   ])
 })
+
+test('cordis.fusion.yml mounts both search backends for fusion', async () => {
+  const rows = await profileRows('cordis.fusion.yml')
+  assert.equal(rows.length, 19, '19 rows: 9 services + 9 plugins + timer')
+  assert.ok(rows.includes('./lib/plugins/websearch/tavily/index.js'))
+  assert.ok(rows.includes('./lib/plugins/websearch/deepseek/index.js'))
+})
+
+test('cordis.crawl.fusion.yml mounts the fused model-free crawl tree', async () => {
+  const rows = await profileRows('cordis.crawl.fusion.yml')
+  assert.deepEqual(rows, [
+    './lib/core/web/index.js',
+    './lib/plugins/websearch/tavily/index.js',
+    './lib/plugins/websearch/deepseek/index.js',
+    './lib/plugins/providers/web-fetch-firecrawl/index.js',
+    './lib/core/crawl/index.js',
+  ])
+})

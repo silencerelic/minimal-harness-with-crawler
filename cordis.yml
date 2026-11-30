@@ -71,7 +71,9 @@
     maxResults: 8
 
 # Alternative search provider, registered for runtime switching with
-# `/provider search deepseek`. Add the Brave row the same way when
+# `/provider search deepseek` or fused queries with
+# `/provider search tavily,deepseek`. See `cordis.fusion.yml` for a profile
+# that fuses both backends. Add the Brave row the same way when
 # BRAVE_SEARCH_API_KEY is available.
 - id: web-search-deepseek
   name: './lib/plugins/websearch/deepseek/index.js'

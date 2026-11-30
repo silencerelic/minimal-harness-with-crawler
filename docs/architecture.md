@@ -50,7 +50,7 @@ with a definition, at least one provider, and a consumer.
 
 ```text
 web seam
-  Definition   src/core/web            ctx.web registries + selection
+  Definition   src/core/web            ctx.web registries + selection + fusion
   Providers    src/plugins/websearch/deepseek
                src/plugins/websearch/brave
                src/plugins/websearch/tavily
@@ -80,7 +80,10 @@ llm seam
 Provider selection is resolved at execution time and rejects ambiguity: a
 configured id wins; otherwise exactly one usable provider is required. Without a
 usable provider the consumer receives a structured error, never a silent
-fallback.
+fallback. For search, an explicit `searchProviders` list selects fused mode:
+the seam fans out with bounded concurrency, dedupes canonical URLs, applies
+`merge` or RRF ordering, and reports per-backend outcomes instead of hiding
+partial failures. Fetch remains single-provider.
 
 ## Turn flow
 

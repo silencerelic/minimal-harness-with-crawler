@@ -76,7 +76,7 @@ tsconfig.json                  rootDir: src, outDir: lib
 | `ctx.tools` | `src/core/tools` | 工具注册表与执行管线 |
 | `ctx.agents` | `src/core/agent` | 实时 Agent 注册表 |
 | `ctx.agentLoop` | `src/core/agent-loop` | Turn/step 驱动 |
-| `ctx.web` | `src/core/web` | 搜索与抓取 provider 接缝 |
+| `ctx.web` | `src/core/web` | 搜索与抓取 provider 接缝、多 backend 搜索融合 |
 | `ctx.crawl` | `src/core/crawl` | 主题爬取、并发、去重、规则抽取与 JSONL 数据资产 |
 | `ctx.fs` | `src/core/fs` | 文件系统 provider 接缝 |
 

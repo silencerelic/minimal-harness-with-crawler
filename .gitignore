@@ -10,5 +10,6 @@ data/
 !.env.example
 ScreenShot_*.jpg
 report-assets/*
-!report-assets/tui-preview.png
-!report-assets/tui-bounce.gif
+!report-assets/example.png
+!report-assets/backend.png
+!report-assets/result.png

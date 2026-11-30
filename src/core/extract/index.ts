@@ -4,6 +4,10 @@
  * @module @agent-crawler/extract
  */
 
+import { canonicalizeUrl } from '../util/url.ts'
+
+export { canonicalizeUrl } from '../util/url.ts'
+
 /** One extracted page, ready to become a JSONL document record. */
 export interface ExtractedPage {
   /** Best available title; never empty. */
@@ -98,15 +102,6 @@ const BLOCK_TAG_PATTERN = new RegExp(
   `</?(?:${[...BLOCK_TAGS].join('|')})\\b[^>]*>`,
   'gi',
 )
-
-const TRACKING_PARAMS = new Set([
-  'fbclid',
-  'gclid',
-  'yclid',
-  'mc_cid',
-  'mc_eid',
-  'igshid',
-])
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   // Markup-significant and punctuation.
@@ -277,32 +272,6 @@ export function extractPage(input: ExtractInput): ExtractedPage {
   }
 
   return extractHtml(input.body.content, input.url, maxTextChars)
-}
-
-/**
- * Canonicalize an HTTP(S) URL for deduplication. Fragments and common
- * tracking parameters are removed and query parameters are sorted.
- * @param raw - absolute URL or a reference relative to `base`.
- * @param base - optional base URL.
- * @returns the canonical URL, or undefined when it is not HTTP(S).
- */
-export function canonicalizeUrl(raw: string, base?: string): string | undefined {
-  let url: URL
-  try {
-    url = base === undefined ? new URL(raw) : new URL(raw, base)
-  } catch {
-    return undefined
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
-  url.hash = ''
-  for (const key of [...url.searchParams.keys()]) {
-    const normalized = key.toLowerCase()
-    if (normalized.startsWith('utm_') || TRACKING_PARAMS.has(normalized)) {
-      url.searchParams.delete(key)
-    }
-  }
-  url.searchParams.sort()
-  return url.href
 }
 
 /**

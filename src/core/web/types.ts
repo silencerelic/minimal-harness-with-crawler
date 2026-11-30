@@ -4,6 +4,12 @@
  * @module @agent-crawler/web/types
  */
 
+/**
+ * Strategy used when several search backends answer one query.
+ * `merge` interleaves results by rank; `rrf` uses Reciprocal Rank Fusion.
+ */
+export type WebSearchStrategy = 'merge' | 'rrf'
+
 /** One search request. A consumer may issue several for one answer. */
 export interface WebSearchRequest {
   /** Query text. */
@@ -22,6 +28,27 @@ export interface WebSearchSource {
   readonly snippet?: string
   /** Longer excerpt intended for model reading. */
   readonly summary?: string
+  /**
+   * Provider ids that returned this URL, in configured order. Present on
+   * fused results; the array has more than one entry when backends agree.
+   */
+  readonly foundBy?: readonly string[]
+}
+
+/** Outcome of one backend participating in a fused search. */
+export interface WebSearchBackendOutcome {
+  /** Stable provider id. */
+  readonly id: string
+  /** True when this backend returned sources. */
+  readonly ok: boolean
+  /** Number of sources returned before fusion. */
+  readonly sourceCount: number
+  /** True when this backend capped its own result list. */
+  readonly truncated: boolean
+  /** Stable error code when `ok` is false. */
+  readonly errorCode?: string
+  /** Short failure detail when `ok` is false. */
+  readonly error?: string
 }
 
 /** Normalized search outcome. */
@@ -32,6 +59,11 @@ export interface WebSearchResult {
   readonly sources: readonly WebSearchSource[]
   /** True when the seam dropped sources to honor `maxResults`. */
   readonly truncated: boolean
+  /**
+   * Per-backend outcomes for a fused search. Omitted for a single-provider
+   * search, where a failure is thrown instead of reported here.
+   */
+  readonly backends?: readonly WebSearchBackendOutcome[]
 }
 
 /** One fetch request. */

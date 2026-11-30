@@ -18,9 +18,10 @@ tokens (`main<code>()</code>;` → `main();`). Common named and numeric entities
 are decoded, whitespace is normalized, and a text cap is applied. Plain text
 keeps its content and uses the first line as the title.
 
-`canonicalizeUrl()` removes fragments, `utm_*`/click-id parameters, sorts query
-parameters, and rejects non-HTTP(S) URLs. `extractLinks()` resolves relative
-anchors against the page URL and deduplicates them.
+`canonicalizeUrl()` is re-exported from `core/util/url`; it removes fragments,
+`utm_*`/click-id parameters, sorts query parameters, and rejects non-HTTP(S)
+URLs. `extractLinks()` resolves relative anchors against the page URL and
+deduplicates them.
 
 This module makes no network calls and has no Cordis dependency. It is
 deliberately rule-based; semantic event extraction and LLM-assisted parsing

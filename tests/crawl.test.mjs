@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 
 import WebRuntime from '../lib/core/web/index.js'
+import { HarnessError } from '../lib/core/error/index.js'
 import CrawlService, { MAX_CRAWL_QUERIES, verificationPageReason } from '../lib/core/crawl/index.js'
 import SystemPrompt from '../lib/core/system-prompt/index.js'
 import ToolsService from '../lib/core/tools/index.js'
@@ -98,6 +99,62 @@ async function mountCrawl(outputDir, fetchResult) {
   })
   return ctx
 }
+
+test('fused crawl records backend provenance and partial failures', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'acd-crawl-fusion-'))
+  const fetchResult = { active: 0, peak: 0, fetched: [] }
+  const ctx = await mountCrawl(dir, fetchResult)
+  const sources = [
+    { url: 'https://a.example/start', title: 'A' },
+    { url: 'https://b.example/start', title: 'B' },
+  ]
+  ctx.web.registerSearchProvider({
+    id: 'tavily-like',
+    available: () => true,
+    async search() {
+      return { sources, truncated: false }
+    },
+  })
+  ctx.web.registerSearchProvider({
+    id: 'deepseek-like',
+    available: () => true,
+    async search() {
+      return { sources, truncated: false }
+    },
+  })
+  ctx.web.registerSearchProvider({
+    id: 'broken',
+    available: () => true,
+    async search() {
+      throw new HarnessError('upstream timeout', 'WEB_SEARCH_TIMEOUT')
+    },
+  })
+  ctx.web.registerFetchProvider(fakeFetch(fetchResult))
+  ctx.web.selectSearchProviders(['tavily-like', 'deepseek-like', 'broken'])
+
+  try {
+    const result = await ctx.crawl.run({ topic: '融合' })
+    assert.equal(result.documents, 3)
+    assert.equal(result.searchFailures.length, 1)
+    assert.equal(result.searchFailures[0].provider, 'broken')
+    assert.match(result.searchFailures[0].error, /WEB_SEARCH_TIMEOUT/)
+
+    const records = (await readFile(result.datasetPath, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    const start = records.find((record) => record.type === 'document' && record.url === 'https://a.example/start')
+    assert.deepEqual(start.discoveredBy, ['tavily-like', 'deepseek-like'])
+    const next = records.find((record) => record.type === 'document' && record.url === 'https://a.example/next')
+    assert.equal(next.discoveredBy, undefined)
+    const searchFailure = records.find((record) => record.type === 'search-failure')
+    assert.equal(searchFailure.provider, 'broken')
+    assert.match(searchFailure.error, /WEB_SEARCH_TIMEOUT/)
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('crawl follows same-site links with bounded concurrency and writes provenance', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'acd-crawl-'))

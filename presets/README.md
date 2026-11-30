@@ -11,12 +11,14 @@ directory, so files here use `../lib/...`.
 
 | Preset | File | Requires |
 |---|---|---|
-| `chat.deepseek` (default) | `../cordis.yml` | `DEEPSEEK_API_KEY` |
+| `chat.deepseek` (default) | `../cordis.yml` | `DEEPSEEK_API_KEY`, `TAVILY_API_KEY` |
 | `chat.seed` | `chat.seed.yml` | `ARK_API_KEY`, `DEEPSEEK_API_KEY` |
+| `chat.fusion` | `../cordis.fusion.yml` | `DEEPSEEK_API_KEY`, `TAVILY_API_KEY` |
 | `crawl.brave` | `../cordis.crawl.yml` | `BRAVE_SEARCH_API_KEY` |
 | `crawl.deepseek` | `../cordis.crawl.deepseek.yml` | `DEEPSEEK_API_KEY` |
 | `crawl.firecrawl` | `../cordis.crawl.firecrawl.yml` | `DEEPSEEK_API_KEY` |
 | `crawl.tavily` | `../cordis.crawl.tavily.yml` | `TAVILY_API_KEY` |
+| `crawl.fusion` | `../cordis.crawl.fusion.yml` | `TAVILY_API_KEY`, `DEEPSEEK_API_KEY` |
 
 ```sh
 pnpm acd --list-presets

@@ -69,7 +69,7 @@ const HELP_TEXT = [
   '/history 选择并打开已保存的对话',
   '/clear   清空当前会话，开始新会话',
   '/provider 查看或切换搜索/抓取 provider',
-  '/provider search <id>  切换搜索 provider',
+  '/provider search <id>[,<id>...]  切换搜索 provider（逗号分隔为融合）',
   '/provider fetch <id>   切换抓取 provider',
   '/exit   退出（空闲时也可使用 Ctrl+C 或 Ctrl+D）',
   '↑/↓ 滚动聊天记录，PgUp/PgDn 翻页，Ctrl+↑/↓ 浏览输入历史。',

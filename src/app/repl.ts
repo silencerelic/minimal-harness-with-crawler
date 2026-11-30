@@ -40,7 +40,7 @@ const HELP = [
   '/history <编号>  打开一条历史对话',
   '/clear          清空当前会话，开始新会话',
   '/provider       查看搜索/抓取 provider 及可用项',
-  '/provider search <id>  切换搜索 provider',
+  '/provider search <id>[,<id>...]  切换搜索 provider（逗号分隔为融合）',
   '/provider fetch <id>   切换抓取 provider',
   '/exit           退出（空闲时也可使用 Ctrl+C 或 Ctrl+D）',
   '执行中按 Ctrl+C 取消当前轮，不退出。',

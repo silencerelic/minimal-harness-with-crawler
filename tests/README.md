@@ -25,16 +25,16 @@ Coverage:
   provider returns a source, and the model answers from the tool result.
 - `plugin-protocol.test.mjs` — services default-export `Service` subclasses;
   tool/provider modules export `name` / `inject` / `Config` / `apply`;
-  `cordis.yml`, `cordis.crawl.yml`, `cordis.crawl.deepseek.yml`, and
-  `cordis.crawl.firecrawl.yml` list each plugin exactly once and every row
-  resolves.
+  `cordis.yml`, `cordis.fusion.yml`, and the `cordis.crawl*.yml` profiles list
+  each plugin exactly once and every row resolves.
 - `extract.test.mjs` — rule-based title/meta/text extraction, article/main and
   marked-content selection, chrome and link-density pruning, entity decoding, inline-tag
   handling, malformed markup, link resolution, and URL canonicalization.
 - `crawl.test.mjs` — bounded concurrency, same-site depth limit, canonical URL
-  dedupe, per-page failure isolation, JSONL provenance, `maxPages` and per-run
-  overrides, host/subdomain site filtering and `site:` query qualification,
-  off-site redirects, and the `crawl_topic` tool summary.
+  dedupe, per-page failure isolation, JSONL provenance including fused
+  `discoveredBy` and partial `search-failure` provider ids, `maxPages` and
+  per-run overrides, host/subdomain site filtering and `site:` query
+  qualification, off-site redirects, and the `crawl_topic` tool summary.
 - `crawl-view.test.mjs` — the Chinese JSONL viewer renders document counts,
   titles, source metadata, fetch/search failure records, and stable labels.
 - `mount.test.mjs` — the full plugin tree activates all nine service keys,
@@ -49,8 +49,14 @@ Coverage:
   result truncation at the seam; runtime provider listing/switching; provider
   selection errors; DeepSeek search response mapping (citations + tool results,
   dedupe, empty results) and credential-gated availability.
-- `provider-command.test.mjs` — `/provider` listing, search/fetch switching,
-  unavailable-provider rejection, and stable usage errors.
+- `provider-command.test.mjs` — `/provider` listing, single and comma-separated
+  fused search switching, fetch switching, duplicate/unavailable-provider
+  rejection, and stable usage errors.
+- `web-fusion.test.mjs` — RRF and merge ordering, canonical URL dedupe, metadata
+  and `foundBy` provenance, final truncation, partial backend failure, aggregate
+  errors, per-backend timeout, caller cancellation, concurrency bounds, config
+  validation, startup `validate()`, and `web_search` rendering of provenance and
+  partial failures.
 - `web-search-brave.test.mjs` — Brave request shaping (`q`, `count`,
   `safesearch`, token header), response mapping and dedupe, empty payloads,
   HTTP/parse failures, and credential/config validation.
@@ -94,9 +100,10 @@ Coverage:
 - `chat-trace.test.mjs` — the trace viewer keeps tool calls in turn order and
   includes `web_search` arguments/results before `web_fetch`, with per-turn
   selection.
-- `presets.test.mjs` — the additive preset registry lists defaults and the Seed
-  profile, rejects invalid ids, and mounts `chat.seed` as the sole LLM adapter
-  with the standard four tools.
+- `presets.test.mjs` — the additive preset registry lists defaults, Seed, and
+  fusion profiles; rejects invalid ids; mounts `chat.seed` as the sole LLM
+  adapter with the standard four tools; and mounts `chat.fusion` with both
+  search backends selected.
 - `history.test.mjs` — conversation JSONL round-trips, title/message summaries,
   per-session files, suspended writes during replay, and stable
   `HISTORY_INVALID_FILE` errors for malformed files.

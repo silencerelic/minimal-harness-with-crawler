@@ -1,0 +1,60 @@
+# Model-free crawl profile with fused search.
+#
+# `acd crawl --preset crawl.fusion <topic>` queries Tavily and DeepSeek for
+# seeds, fuses and dedupes their results with RRF, then scrapes through
+# Firecrawl. Crawl still owns budgets, same-site following, extraction, and
+# JSONL provenance.
+#
+# Requires TAVILY_API_KEY and DEEPSEEK_API_KEY. FIRECRAWL_API_KEY is optional.
+
+- id: web
+  name: './lib/core/web/index.js'
+  config:
+    searchProviders: [tavily, deepseek]
+    searchStrategy: rrf
+    searchRrfK: 60
+    searchConcurrency: 2
+    searchTimeoutMs: 30000
+    searchCandidateLimit: 10
+    fetchProvider: firecrawl
+
+- id: web-search-tavily
+  name: './lib/plugins/websearch/tavily/index.js'
+  config:
+    apiKeyEnv: TAVILY_API_KEY
+    baseURL: https://api.tavily.com
+    searchDepth: advanced
+    maxResults: 8
+
+- id: web-search-deepseek
+  name: './lib/plugins/websearch/deepseek/index.js'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: https://api.deepseek.com/anthropic/v1
+    model: deepseek-v4-flash
+    maxUses: 5
+
+- id: web-fetch-firecrawl
+  name: './lib/plugins/providers/web-fetch-firecrawl/index.js'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseURL: https://api.firecrawl.dev/v2
+    timeoutMs: 60000
+    maxBodyChars: 100000
+    onlyMainContent: false
+    waitForMs: 0
+    maxAgeMs: 0
+
+- id: crawl
+  name: './lib/core/crawl/index.js'
+  config:
+    outputDir: data
+    concurrency: 4
+    maxPages: 40
+    maxDepth: 1
+    perHostDelayMs: 1000
+    timeoutMs: 20000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8

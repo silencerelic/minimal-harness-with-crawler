@@ -12,8 +12,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { HarnessError } from '../error/index.ts'
-import { canonicalizeUrl, extractPage } from '../extract/index.ts'
-import type { WebSearchSource } from '../web/index.ts'
+import { extractPage } from '../extract/index.ts'
+import { mapLimit } from '../util/concurrency.ts'
+import { canonicalizeUrl } from '../util/url.ts'
+import type { WebSearchBackendOutcome, WebSearchSource } from '../web/index.ts'
 import { JsonlWriter } from './jsonl.ts'
 import type {
   CrawlDocumentRecord,
@@ -124,10 +126,16 @@ interface FrontierItem {
   readonly url: string
   readonly depth: number
   readonly query: string
+  readonly discoveredBy: readonly string[]
 }
 
 type SearchOutcome =
-  | { readonly ok: true; readonly query: string; readonly sources: readonly WebSearchSource[] }
+  | {
+    readonly ok: true
+    readonly query: string
+    readonly sources: readonly WebSearchSource[]
+    readonly backends?: readonly WebSearchBackendOutcome[]
+  }
   | { readonly ok: false; readonly query: string; readonly error: string }
 
 type FetchOutcome =
@@ -205,6 +213,21 @@ export class CrawlService extends Service {
           await writer.write(record)
           continue
         }
+        for (const backend of outcome.backends ?? []) {
+          if (backend.ok) continue
+          const error = describeBackendFailure(backend)
+          const record: CrawlSearchFailureRecord = {
+            type: 'search-failure',
+            taskId,
+            topic,
+            query: outcome.query,
+            provider: backend.id,
+            failedAt: new Date().toISOString(),
+            error,
+          }
+          searchFailures.push({ query: outcome.query, provider: backend.id, error })
+          await writer.write(record)
+        }
         for (const source of outcome.sources) {
           const url = canonicalizeUrl(source.url)
           if (url === undefined || seen.has(url)) continue
@@ -213,7 +236,12 @@ export class CrawlService extends Service {
             continue
           }
           seen.add(url)
-          frontier.push({ url, depth: 0, query: outcome.query })
+          frontier.push({
+            url,
+            depth: 0,
+            query: outcome.query,
+            discoveredBy: source.foundBy ?? [],
+          })
         }
       }
 
@@ -269,7 +297,7 @@ export class CrawlService extends Service {
             const url = canonicalizeUrl(link)
             if (url === undefined || seen.has(url)) continue
             seen.add(url)
-            next.push({ url, depth: depth + 1, query: item.query })
+            next.push({ url, depth: depth + 1, query: item.query, discoveredBy: [] })
           }
         }
 
@@ -305,7 +333,12 @@ export class CrawlService extends Service {
         { query, maxResults: this.config.searchMaxResults },
         this.requestSignal(signal),
       )
-      return { ok: true, query, sources: result.sources }
+      return {
+        ok: true,
+        query,
+        sources: result.sources,
+        ...(result.backends === undefined ? {} : { backends: result.backends }),
+      }
     } catch (error) {
       throwIfAborted(signal)
       return { ok: false, query, error: errorMessage(error) }
@@ -381,6 +414,7 @@ export class CrawlService extends Service {
         title: extracted.title,
         text: extracted.text,
         links: extracted.links.slice(0, this.config.maxLinksPerPage),
+        ...(item.discoveredBy.length === 0 ? {} : { discoveredBy: item.discoveredBy }),
         ...(extracted.canonicalUrl === undefined ? {} : { canonicalUrl: extracted.canonicalUrl }),
         ...(extracted.siteName === undefined ? {} : { siteName: extracted.siteName }),
         ...(extracted.author === undefined ? {} : { author: extracted.author }),
@@ -565,7 +599,15 @@ function failureRecord(
     depth: item.depth,
     failedAt: new Date().toISOString(),
     error,
+    ...(item.discoveredBy.length === 0 ? {} : { discoveredBy: item.discoveredBy }),
   }
+}
+
+/** Render one partial fused-search failure for the JSONL record. */
+function describeBackendFailure(backend: WebSearchBackendOutcome): string {
+  const code = backend.errorCode === undefined ? '' : `${backend.errorCode}: `
+  const detail = backend.error === undefined ? 'search backend failed' : backend.error
+  return `${code}${detail}`
 }
 
 /** Titles that identify a bot-check or login interstitial instead of content. */
@@ -672,26 +714,6 @@ class HostLimiter {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
-}
-
-async function mapLimit<T, R>(
-  items: readonly T[],
-  limit: number,
-  task: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let cursor = 0
-  const worker = async (): Promise<void> => {
-    while (true) {
-      const index = cursor++
-      if (index >= items.length) return
-      const item = items[index]
-      if (item === undefined) return
-      results[index] = await task(item)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
 }
 
 /** Service instance, exported as the default plugin. */

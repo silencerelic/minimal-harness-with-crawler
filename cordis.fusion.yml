@@ -1,0 +1,132 @@
+# Minimal headless profile with fused web search.
+#
+# Same tree as `cordis.yml`, but `ctx.web` queries Tavily and DeepSeek in
+# parallel and merges their results with Reciprocal Rank Fusion. This is
+# opt-in: every `web_search` query now costs one request per backend.
+#
+# Requires DEEPSEEK_API_KEY and TAVILY_API_KEY. Firecrawl remains selected for
+# fetch; its key is optional.
+
+- id: timer
+  name: '@deepseek-ai/cordis-plugin-timer'
+
+# --- Model access -----------------------------------------------------------
+
+- id: llm
+  name: './lib/core/llm/index.js'
+
+- id: llm-deepseek
+  name: './lib/plugins/providers/deepseek/index.js'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: https://api.deepseek.com
+    model: deepseek-chat
+
+# --- Session, prompt, tools, agent -----------------------------------------
+
+- id: session
+  name: './lib/core/session/index.js'
+
+- id: system-prompt
+  name: './lib/core/system-prompt/index.js'
+  config:
+    persona: You are a minimal crawler agent. Use the available tools and cite sources.
+
+- id: tools
+  name: './lib/core/tools/index.js'
+
+- id: agent
+  name: './lib/core/agent/index.js'
+
+- id: agent-loop
+  name: './lib/core/agent-loop/index.js'
+  config:
+    maxSteps: 16
+
+# --- Web capability seam ----------------------------------------------------
+
+- id: web
+  name: './lib/core/web/index.js'
+  config:
+    searchProviders: [tavily, deepseek]
+    searchStrategy: rrf
+    searchRrfK: 60
+    searchConcurrency: 2
+    searchTimeoutMs: 30000
+    searchCandidateLimit: 10
+    fetchProvider: firecrawl
+
+- id: web-search-tavily
+  name: './lib/plugins/websearch/tavily/index.js'
+  config:
+    apiKeyEnv: TAVILY_API_KEY
+    baseURL: https://api.tavily.com
+    searchDepth: advanced
+    maxResults: 8
+
+- id: web-search-deepseek
+  name: './lib/plugins/websearch/deepseek/index.js'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: https://api.deepseek.com/anthropic/v1
+    model: deepseek-v4-flash
+    maxUses: 5
+
+- id: web-fetch-http
+  name: './lib/plugins/providers/web-fetch-http/index.js'
+  config:
+    timeoutMs: 30000
+    maxBodyChars: 100000
+
+- id: web-fetch-firecrawl
+  name: './lib/plugins/providers/web-fetch-firecrawl/index.js'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseURL: https://api.firecrawl.dev/v2
+    timeoutMs: 60000
+    maxBodyChars: 100000
+    onlyMainContent: false
+    waitForMs: 0
+    maxAgeMs: 0
+
+- id: tool-web
+  name: './lib/plugins/tools/web/index.js'
+  config:
+    search: true
+    fetch: true
+
+# --- Crawl capability -------------------------------------------------------
+
+- id: crawl
+  name: './lib/core/crawl/index.js'
+  config:
+    outputDir: data
+    concurrency: 4
+    maxPages: 40
+    maxDepth: 1
+    perHostDelayMs: 1000
+    timeoutMs: 20000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8
+
+- id: tool-crawl
+  name: './lib/plugins/tools/crawl/index.js'
+  config:
+    summarySources: 5
+
+# --- Filesystem capability seam --------------------------------------------
+
+- id: fs
+  name: './lib/core/fs/index.js'
+  config:
+    provider: local
+
+- id: fs-local
+  name: './lib/plugins/providers/fs-local/index.js'
+
+- id: tool-fs
+  name: './lib/plugins/tools/fs/index.js'
+  config:
+    read: true

@@ -59,6 +59,19 @@ test('the /provider command lists and switches both capabilities', async () => {
     assert.equal(fetched.body.content, 'beta')
     assert.match(handleProviderCommand(ctx, ''), /抓取：beta · 可用：alpha, beta/)
 
+    assert.equal(handleProviderCommand(ctx, ' search one,two'), '搜索 provider 已切换为 one + two。')
+    assert.match(handleProviderCommand(ctx, ''), /搜索：one \+ two（rrf）/)
+    const fused = await ctx.web.search({ query: 'cordis' })
+    assert.deepEqual(fused.sources.map((source) => source.url).sort(), [
+      'https://one.example/',
+      'https://two.example/',
+    ])
+    assert.deepEqual(fused.sources[0].foundBy, ['one'])
+
+    assert.throws(
+      () => handleProviderCommand(ctx, ' search one,one'),
+      (error) => error.code === 'WEB_INVALID_PROVIDER',
+    )
     assert.throws(
       () => handleProviderCommand(ctx, ' search missing'),
       (error) => error.code === 'WEB_PROVIDER_NOT_FOUND',

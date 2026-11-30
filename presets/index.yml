@@ -5,11 +5,15 @@ presets:
   chat.deepseek:
     file: ../cordis.yml
     description: DeepSeek 对话（默认）
-    requires: [DEEPSEEK_API_KEY]
+    requires: [DEEPSEEK_API_KEY, TAVILY_API_KEY]
   chat.seed:
     file: chat.seed.yml
     description: Seed/豆包对话
     requires: [ARK_API_KEY, DEEPSEEK_API_KEY]
+  chat.fusion:
+    file: ../cordis.fusion.yml
+    description: Tavily + DeepSeek 搜索融合（RRF）+ Firecrawl 抓取
+    requires: [DEEPSEEK_API_KEY, TAVILY_API_KEY]
   crawl.brave:
     file: ../cordis.crawl.yml
     description: Brave 搜索 + HTTP 抓取
@@ -26,3 +30,7 @@ presets:
     file: ../cordis.crawl.tavily.yml
     description: Tavily 搜索 + Firecrawl 抓取
     requires: [TAVILY_API_KEY]
+  crawl.fusion:
+    file: ../cordis.crawl.fusion.yml
+    description: Tavily + DeepSeek 搜索融合（RRF）+ Firecrawl 抓取
+    requires: [TAVILY_API_KEY, DEEPSEEK_API_KEY]

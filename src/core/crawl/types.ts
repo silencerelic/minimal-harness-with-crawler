@@ -41,6 +41,8 @@ export interface CrawlDocumentRecord {
   readonly title: string
   readonly text: string
   readonly links: readonly string[]
+  /** Search backends that surfaced this URL as a seed, in configured order. */
+  readonly discoveredBy?: readonly string[]
   readonly canonicalUrl?: string
   readonly siteName?: string
   readonly author?: string
@@ -58,14 +60,18 @@ export interface CrawlFailureRecord {
   readonly depth: number
   readonly failedAt: string
   readonly error: string
+  /** Search backends that surfaced this URL as a seed, in configured order. */
+  readonly discoveredBy?: readonly string[]
 }
 
-/** A search query that failed before it could produce seed URLs. */
+/** A search query, or one backend participating in it, that failed. */
 export interface CrawlSearchFailureRecord {
   readonly type: 'search-failure'
   readonly taskId: string
   readonly topic: string
   readonly query: string
+  /** Backend id for a partial fused-search failure; omitted for a total failure. */
+  readonly provider?: string
   readonly failedAt: string
   readonly error: string
 }
@@ -83,6 +89,8 @@ export interface CrawlFailureSummary {
 /** Compact search-failure summary returned to the caller. */
 export interface CrawlSearchFailureSummary {
   readonly query: string
+  /** Backend id for a partial fused-search failure; omitted for a total failure. */
+  readonly provider?: string
   readonly error: string
 }
 

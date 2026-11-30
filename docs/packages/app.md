@@ -45,10 +45,11 @@ browses input history with Ctrl+Up/Ctrl+Down. It exits with `/exit`, Ctrl+D, or
 Ctrl+C on an empty input. It uses the alternate screen and raw mode, restores the
 terminal on exit or signal, and re-renders on resize. Input is single-line.
 
-Both UIs expose `/provider`, `/provider search <id>`, and `/provider fetch <id>`
-through `src/app/providers.ts`. The command lists the mounted providers and
-switches `ctx.web` at runtime; no plugin tree is reloaded and unavailable
-providers are rejected with a structured error.
+Both UIs expose `/provider`, `/provider search <id>[,<id>...]`, and
+`/provider fetch <id>` through `src/app/providers.ts`. A comma-separated search
+list switches `ctx.web` into fused mode for subsequent calls. The command lists
+the mounted providers and switches at runtime; no plugin tree is reloaded and
+unavailable or duplicate provider ids are rejected with a structured error.
 
 The renderer can suppress its painted cursor and `tui/index.ts` then positions
 the real terminal cursor at the input cell (`inputCursorPosition()`). This is
