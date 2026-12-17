@@ -4,17 +4,17 @@
 # model-visible tools are mounted. Crawl seeds come from Brave Search, pages
 # are fetched over HTTP, and every record is written to a JSONL data asset.
 #
-# This is a separate profile rather than a disabled slice of `cordis.yml` so
+# This is a separate profile rather than a disabled slice of `profiles/cordis.yml` so
 # crawling needs only BRAVE_SEARCH_API_KEY, not a model credential.
 
 - id: web
-  name: './lib/core/web/index.js'
+  name: '#core/web'
   config:
     searchProvider: brave
     fetchProvider: http
 
 - id: web-search-brave
-  name: './lib/plugins/websearch/brave/index.js'
+  name: '#plugin/web-search-brave'
   config:
     apiKeyEnv: BRAVE_SEARCH_API_KEY
     baseURL: https://api.search.brave.com/res/v1
@@ -22,13 +22,13 @@
     safesearch: moderate
 
 - id: web-fetch-http
-  name: './lib/plugins/providers/web-fetch-http/index.js'
+  name: '#plugin/web-fetch-http'
   config:
     timeoutMs: 30000
     maxBodyChars: 100000
 
 - id: crawl
-  name: './lib/core/crawl/index.js'
+  name: '#core/crawl'
   config:
     outputDir: data
     concurrency: 4

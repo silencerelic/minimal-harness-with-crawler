@@ -1,11 +1,11 @@
 # Minimal headless profile with fused web search.
 #
-# Same tree as `cordis.yml`, but `ctx.web` queries Tavily and DeepSeek in
+# Same tree as `profiles/cordis.yml`, but `ctx.web` queries Tavily and DeepSeek in
 # parallel and merges their results with Reciprocal Rank Fusion. This is
 # opt-in: every `web_search` query now costs one request per backend.
 #
-# Requires DEEPSEEK_API_KEY and TAVILY_API_KEY. Firecrawl remains selected for
-# fetch; its key is optional.
+# Requires DEEPSEEK_API_KEY and TAVILY_API_KEY. Fetch uses Firecrawl by default;
+# its key is optional. HTTP can be selected or used as a fallback at runtime.
 
 - id: timer
   name: '@deepseek-ai/cordis-plugin-timer'
@@ -13,40 +13,42 @@
 # --- Model access -----------------------------------------------------------
 
 - id: llm
-  name: './lib/core/llm/index.js'
+  name: '#core/llm'
 
 - id: llm-deepseek
-  name: './lib/plugins/providers/deepseek/index.js'
+  name: '#plugin/llm-deepseek'
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseURL: https://api.deepseek.com
-    model: deepseek-chat
+    model: deepseek-flash
+    # Enable only for a vision-capable model/endpoint; see README 图片输入.
+    # images: true
 
 # --- Session, prompt, tools, agent -----------------------------------------
 
 - id: session
-  name: './lib/core/session/index.js'
+  name: '#core/session'
 
 - id: system-prompt
-  name: './lib/core/system-prompt/index.js'
+  name: '#core/system-prompt'
   config:
     persona: You are a minimal crawler agent. Use the available tools and cite sources.
 
 - id: tools
-  name: './lib/core/tools/index.js'
+  name: '#core/tools'
 
 - id: agent
-  name: './lib/core/agent/index.js'
+  name: '#core/agent'
 
 - id: agent-loop
-  name: './lib/core/agent-loop/index.js'
+  name: '#core/agent-loop'
   config:
     maxSteps: 16
 
 # --- Web capability seam ----------------------------------------------------
 
 - id: web
-  name: './lib/core/web/index.js'
+  name: '#core/web'
   config:
     searchProviders: [tavily, deepseek]
     searchStrategy: rrf
@@ -54,10 +56,11 @@
     searchConcurrency: 2
     searchTimeoutMs: 30000
     searchCandidateLimit: 10
-    fetchProvider: firecrawl
+    fetchProviders: [firecrawl, http]
+    fetchFallbackOnUnusable: true
 
 - id: web-search-tavily
-  name: './lib/plugins/websearch/tavily/index.js'
+  name: '#plugin/web-search-tavily'
   config:
     apiKeyEnv: TAVILY_API_KEY
     baseURL: https://api.tavily.com
@@ -65,40 +68,46 @@
     maxResults: 8
 
 - id: web-search-deepseek
-  name: './lib/plugins/websearch/deepseek/index.js'
+  name: '#plugin/web-search-deepseek'
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseURL: https://api.deepseek.com/anthropic/v1
-    model: deepseek-v4-flash
+    model: deepseek-v4.1-flash
     maxUses: 5
 
 - id: web-fetch-http
-  name: './lib/plugins/providers/web-fetch-http/index.js'
+  name: '#plugin/web-fetch-http'
   config:
+    publicOnly: true
     timeoutMs: 30000
-    maxBodyChars: 100000
+    maxBodyChars: 500000
 
 - id: web-fetch-firecrawl
-  name: './lib/plugins/providers/web-fetch-firecrawl/index.js'
+  name: '#plugin/web-fetch-firecrawl'
   config:
     apiKeyEnv: FIRECRAWL_API_KEY
     baseURL: https://api.firecrawl.dev/v2
     timeoutMs: 60000
-    maxBodyChars: 100000
+    maxBodyChars: 500000
     onlyMainContent: false
     waitForMs: 0
     maxAgeMs: 0
 
 - id: tool-web
-  name: './lib/plugins/tools/web/index.js'
+  name: '#plugin/tool-web'
   config:
     search: true
     fetch: true
+    fetchExtractHtml: true
+    fetchPreviewChars: 6000
+    fetchChunkChars: 12000
+    reuseObservations: true
+    searchSnippetChars: 600
 
 # --- Crawl capability -------------------------------------------------------
 
 - id: crawl
-  name: './lib/core/crawl/index.js'
+  name: '#core/crawl'
   config:
     outputDir: data
     concurrency: 4
@@ -112,21 +121,27 @@
     searchMaxResults: 8
 
 - id: tool-crawl
-  name: './lib/plugins/tools/crawl/index.js'
+  name: '#plugin/tool-crawl'
   config:
     summarySources: 5
 
 # --- Filesystem capability seam --------------------------------------------
 
 - id: fs
-  name: './lib/core/fs/index.js'
+  name: '#core/fs'
   config:
     provider: local
 
 - id: fs-local
-  name: './lib/plugins/providers/fs-local/index.js'
+  name: '#plugin/fs-local'
 
 - id: tool-fs
-  name: './lib/plugins/tools/fs/index.js'
+  name: '#plugin/tool-fs'
   config:
     read: true
+
+- id: timeline
+  name: '#core/timeline'
+
+- id: tool-timeline
+  name: '#plugin/tool-timeline'

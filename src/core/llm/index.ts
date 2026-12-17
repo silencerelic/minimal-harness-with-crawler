@@ -21,6 +21,7 @@ export type {
   FinishReason,
   FinishReasonMap,
   GenerateOptions,
+  ImageBlock,
   LlmAdapter,
   LlmFailure,
   Message,

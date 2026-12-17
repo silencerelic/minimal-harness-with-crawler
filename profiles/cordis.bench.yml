@@ -1,0 +1,137 @@
+# Harness Bench supplies the model endpoint and token per task. Use only
+# web-search and page-fetch providers here.
+- id: timer
+  name: '@deepseek-ai/cordis-plugin-timer'
+
+- id: llm
+  name: '#core/llm'
+
+- id: llm-deepseek
+  name: '#plugin/llm-deepseek'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: https://api.deepseek.com
+    model: deepseek-flash
+    images: true
+    gatewayRetryDelaysMs: [2000, 5000]
+
+- id: session
+  name: '#core/session'
+
+- id: system-prompt
+  name: '#core/system-prompt'
+  config:
+    persona: |-
+      Match evidence to the requested subject, facts, units and time boundaries.
+      Check disagreements against direct sources and investigate evidence gaps
+      that could change the answer. Distinguish verified facts from inference.
+      Answer within the requested scope and follow the user's language, format
+      and level of detail. Cite direct sources where the format permits.
+
+- id: tools
+  name: '#core/tools'
+
+- id: agent
+  name: '#core/agent'
+
+- id: agent-loop
+  name: '#core/agent-loop'
+  config:
+    maxSteps: 16
+
+- id: web
+  name: '#core/web'
+  config:
+    searchProviders: [tavily, serper]
+    searchStrategy: rrf
+    fetchProviders: [firecrawl, http]
+    fetchFallbackOnUnusable: true
+    fetchFallbackMinRemainingMs: 3000
+
+- id: web-search-tavily
+  name: '#plugin/web-search-tavily'
+  config:
+    apiKeyEnv: TAVILY_API_KEY
+    baseURL: https://api.tavily.com
+    searchDepth: advanced
+    maxResults: 8
+
+- id: web-search-serper
+  name: '#plugin/web-search-serper'
+  config:
+    apiKeyEnv: SERPER_API_KEY
+    baseURL: https://google.serper.dev
+    maxResults: 10
+
+- id: web-fetch-firecrawl
+  name: '#plugin/web-fetch-firecrawl'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseURL: https://api.firecrawl.dev/v2
+    timeoutMs: 10000
+    requestTimeoutMs: 30000
+    maxBodyChars: 500000
+    onlyMainContent: false
+    waitForMs: 0
+    maxAgeMs: 0
+
+- id: web-fetch-http
+  name: '#plugin/web-fetch-http'
+  config:
+    publicOnly: true
+    timeoutMs: 10000
+    maxBodyChars: 500000
+
+- id: tool-web
+  name: '#plugin/tool-web'
+  config:
+    search: true
+    searchDedupeSnippets: true
+    searchSnippetChars: 600
+    fetch: true
+    fetchExtractHtml: true
+    fetchPreviewChars: 6000
+    fetchChunkChars: 12000
+    reuseObservations: true
+    fetchFailureHintAfter: 2
+
+- id: crawl
+  name: '#core/crawl'
+  config:
+    outputDir: data
+    concurrency: 2
+    maxPages: 8
+    maxDepth: 0
+    perHostDelayMs: 1000
+    timeoutMs: 35000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8
+
+- id: tool-crawl
+  name: '#plugin/tool-crawl'
+  config:
+    summarySources: 5
+
+- id: fs
+  name: '#core/fs'
+  config:
+    provider: local
+
+- id: fs-local
+  name: '#plugin/fs-local'
+
+- id: tool-fs
+  name: '#plugin/tool-fs'
+  config:
+    read: true
+
+- id: timeline
+  name: '#core/timeline'
+
+- id: tool-timeline
+  name: '#plugin/tool-timeline'
+  config:
+    build: true
+    calculate: true

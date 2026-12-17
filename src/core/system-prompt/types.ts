@@ -4,8 +4,14 @@
  * @module @agent-crawler/system-prompt/types
  */
 
+import type { SessionId } from '../session/index.ts'
+
 /** Context available while rendering one section. */
 export interface PromptContext {
+  /** Scope turn-specific sections to this session. */
+  readonly sessionId?: SessionId
+  /** Original user text for this turn, including during deadline finalization. */
+  readonly question?: string
   /** Working directory of the agent, when known. */
   readonly cwd?: string
 }
@@ -21,9 +27,7 @@ export interface PromptSection {
 }
 
 /** Inputs of one prompt assembly. */
-export interface AssembleContext {
-  /** Working directory of the agent, when known. */
-  readonly cwd?: string
+export interface AssembleContext extends PromptContext {
   /** Model id selected for the step. */
   readonly model?: string
 }

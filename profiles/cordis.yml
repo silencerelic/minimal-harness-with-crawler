@@ -14,105 +14,97 @@
 # --- Model access -----------------------------------------------------------
 
 - id: llm
-  name: './lib/core/llm/index.js'
+  name: '#core/llm'
 
 - id: llm-deepseek
-  name: './lib/plugins/providers/deepseek/index.js'
+  name: '#plugin/llm-deepseek'
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseURL: https://api.deepseek.com
-    model: deepseek-chat
-
-# Alternative model provider: Seed (Doubao) through Volcengine Ark. Mount this
-# row instead of `llm-deepseek`; `ctx.llm` accepts exactly one adapter per
-# profile. `model` is required and must be an Ark model or endpoint id.
-# - id: llm-seed
-#   name: './lib/plugins/providers/seed/index.js'
-#   config:
-#     apiKeyEnv: ARK_API_KEY
-#     baseURL: https://ark.cn-beijing.volces.com/api/v3
-#     model: doubao-seed-1-6-250615
+    model: deepseek-flash
+    images: true
 
 # --- Session, prompt, tools, agent -----------------------------------------
 
 - id: session
-  name: './lib/core/session/index.js'
+  name: '#core/session'
 
 - id: system-prompt
-  name: './lib/core/system-prompt/index.js'
+  name: '#core/system-prompt'
   config:
     persona: You are a minimal crawler agent. Use the available tools and cite sources.
 
 - id: tools
-  name: './lib/core/tools/index.js'
+  name: '#core/tools'
 
 - id: agent
-  name: './lib/core/agent/index.js'
+  name: '#core/agent'
 
 - id: agent-loop
-  name: './lib/core/agent-loop/index.js'
+  name: '#core/agent-loop'
   config:
     maxSteps: 16
 
 # --- Web capability seam ----------------------------------------------------
 
 - id: web
-  name: './lib/core/web/index.js'
+  name: '#core/web'
   config:
-    searchProvider: tavily
-    fetchProvider: firecrawl
+    searchProviders: [tavily, deepseek]
+    fetchProviders: [firecrawl, http]
+    fetchFallbackOnUnusable: true
 
 - id: web-search-tavily
-  name: './lib/plugins/websearch/tavily/index.js'
+  name: '#plugin/web-search-tavily'
   config:
     apiKeyEnv: TAVILY_API_KEY
     baseURL: https://api.tavily.com
     searchDepth: advanced
     maxResults: 8
 
-# Alternative search provider, registered for runtime switching with
-# `/provider search deepseek` or fused queries with
-# `/provider search tavily,deepseek`. See `cordis.fusion.yml` for a profile
-# that fuses both backends. Add the Brave row the same way when
-# BRAVE_SEARCH_API_KEY is available.
+# Participates in the default fusion and can be selected on its own at runtime
+# with `/provider search deepseek`.
 - id: web-search-deepseek
-  name: './lib/plugins/websearch/deepseek/index.js'
+  name: '#plugin/web-search-deepseek'
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseURL: https://api.deepseek.com/anthropic/v1
-    model: deepseek-v4-flash
+    model: deepseek-v4.1-flash
     maxUses: 5
 
 - id: web-fetch-http
-  name: './lib/plugins/providers/web-fetch-http/index.js'
+  name: '#plugin/web-fetch-http'
   config:
+    publicOnly: true
     timeoutMs: 30000
-    maxBodyChars: 100000
+    maxBodyChars: 500000
 
-# Selected above: Firecrawl handles JS-rendered and anti-bot pages. The key is
-# optional; without it Firecrawl uses its anonymous limit. Switch at runtime
-# with `/provider fetch http`, or change `fetchProvider` in this file.
 - id: web-fetch-firecrawl
-  name: './lib/plugins/providers/web-fetch-firecrawl/index.js'
+  name: '#plugin/web-fetch-firecrawl'
   config:
     apiKeyEnv: FIRECRAWL_API_KEY
     baseURL: https://api.firecrawl.dev/v2
     timeoutMs: 60000
-    maxBodyChars: 100000
+    maxBodyChars: 500000
     onlyMainContent: false
     waitForMs: 0
     maxAgeMs: 0
 
 - id: tool-web
-  name: './lib/plugins/tools/web/index.js'
+  name: '#plugin/tool-web'
   config:
     search: true
     fetch: true
+    fetchExtractHtml: true
+    fetchPreviewChars: 6000
+    fetchChunkChars: 12000
+    reuseObservations: true
+    searchSnippetChars: 600
 
 # --- Crawl capability -------------------------------------------------------
 
 - id: crawl
-  name: './lib/core/crawl/index.js'
+  name: '#core/crawl'
   config:
     outputDir: data
     concurrency: 4
@@ -126,21 +118,30 @@
     searchMaxResults: 8
 
 - id: tool-crawl
-  name: './lib/plugins/tools/crawl/index.js'
+  name: '#plugin/tool-crawl'
   config:
     summarySources: 5
 
 # --- Filesystem capability seam --------------------------------------------
 
 - id: fs
-  name: './lib/core/fs/index.js'
+  name: '#core/fs'
   config:
     provider: local
 
 - id: fs-local
-  name: './lib/plugins/providers/fs-local/index.js'
+  name: '#plugin/fs-local'
 
 - id: tool-fs
-  name: './lib/plugins/tools/fs/index.js'
+  name: '#plugin/tool-fs'
   config:
     read: true
+
+- id: timeline
+  name: '#core/timeline'
+
+- id: tool-timeline
+  name: '#plugin/tool-timeline'
+  config:
+    build: true
+    calculate: true

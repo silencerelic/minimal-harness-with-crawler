@@ -1,0 +1,32 @@
+- id: web
+  name: '#core/web'
+  config:
+    searchProvider: serper
+    fetchProvider: http
+
+- id: web-search-serper
+  name: '#plugin/web-search-serper'
+  config:
+    apiKeyEnv: SERPER_API_KEY
+    baseURL: https://google.serper.dev
+    maxResults: 10
+
+- id: web-fetch-http
+  name: '#plugin/web-fetch-http'
+  config:
+    timeoutMs: 30000
+    maxBodyChars: 100000
+
+- id: crawl
+  name: '#core/crawl'
+  config:
+    outputDir: data
+    concurrency: 4
+    maxPages: 100
+    maxDepth: 2
+    perHostDelayMs: 1000
+    timeoutMs: 20000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8

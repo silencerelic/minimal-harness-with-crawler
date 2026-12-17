@@ -10,10 +10,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { HarnessError } from '../error/index.ts'
+import { inspectFetch } from '../extract/quality.ts'
 import { mapLimit } from '../util/concurrency.ts'
 import { fuseSearchResults } from './fusion.ts'
 import type { WebSearchFusionInput } from './fusion.ts'
 import type {
+  WebFetchBackendOutcome,
   WebFetchProvider,
   WebFetchRequest,
   WebFetchResult,
@@ -26,6 +28,8 @@ import type {
 } from './types.ts'
 
 export type {
+  SearchExcerpt,
+  WebFetchBackendOutcome,
   WebFetchBody,
   WebFetchProvider,
   WebFetchRequest,
@@ -59,7 +63,7 @@ export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000
 /** Default candidates requested from each backend before fusion. */
 export const DEFAULT_SEARCH_CANDIDATE_LIMIT = 10
 
-/** Plugin config: explicit search selection and fetch provider id. */
+/** Plugin config: explicit search selection and fetch provider ids. */
 export interface Config {
   /** Single search provider id. Mutually exclusive with `searchProviders`. */
   searchProvider?: string
@@ -78,8 +82,18 @@ export interface Config {
   searchTimeoutMs?: number
   /** Candidates requested from each backend before fusion. Defaults to 10. */
   searchCandidateLimit?: number
-  /** Fetch provider id. Omitted = auto-select when exactly one is usable. */
+  /** Single fetch provider id. Mutually exclusive with `fetchProviders`. */
   fetchProvider?: string
+  /**
+   * Ordered fetch fallback chain. Each provider is tried in order and the
+   * next one runs when the previous attempt fails. Omitted = auto-select
+   * when exactly one provider is usable.
+   */
+  fetchProviders?: string[]
+  /** Advance on empty or thin content, 429, or a target 5xx as well as provider errors. */
+  fetchFallbackOnUnusable?: boolean
+  /** Minimum remaining research time for a recommended network fallback. Zero disables. */
+  fetchFallbackMinRemainingMs?: number
 }
 
 /** Fully resolved service configuration. */
@@ -90,11 +104,11 @@ interface ResolvedConfig {
   readonly searchConcurrency: number | undefined
   readonly searchTimeoutMs: number
   readonly searchCandidateLimit: number
-  readonly fetchProviderId: string | undefined
+  readonly fetchProviderIds: readonly string[]
 }
 
 type SearchCallOutcome =
-  | { readonly id: string; readonly ok: true; readonly result: WebSearchResult }
+  | { readonly id: string; readonly ok: true; readonly result: WebSearchResult; readonly fetchedAt: string }
   | { readonly id: string; readonly ok: false; readonly error: unknown }
 
 /** Web access service, registered as `ctx.web`. */
@@ -108,8 +122,13 @@ export class WebRuntime extends Service {
     searchTimeoutMs: z.number(),
     searchCandidateLimit: z.number(),
     fetchProvider: z.string(),
+    fetchProviders: z.array(z.string()),
+    fetchFallbackOnUnusable: z.boolean(),
+    fetchFallbackMinRemainingMs: z.number(),
   })
 
+  private readonly fetchFallbackOnUnusable: boolean
+  private readonly fetchFallbackMinRemainingMs: number
   private readonly searchProviders = new Map<string, WebSearchProvider>()
   private readonly fetchProviders = new Map<string, WebFetchProvider>()
   private searchProviderIds: string[]
@@ -118,7 +137,7 @@ export class WebRuntime extends Service {
   private readonly searchConcurrency: number | undefined
   private readonly searchTimeoutMs: number
   private readonly searchCandidateLimit: number
-  private fetchProviderId: string | undefined
+  private fetchProviderIds: string[]
 
   /**
    * @param ctx - the owning plugin context.
@@ -133,7 +152,12 @@ export class WebRuntime extends Service {
     this.searchConcurrency = resolved.searchConcurrency
     this.searchTimeoutMs = resolved.searchTimeoutMs
     this.searchCandidateLimit = resolved.searchCandidateLimit
-    this.fetchProviderId = resolved.fetchProviderId
+    this.fetchProviderIds = [...resolved.fetchProviderIds]
+    this.fetchFallbackOnUnusable = config.fetchFallbackOnUnusable === true
+    this.fetchFallbackMinRemainingMs = config.fetchFallbackMinRemainingMs ?? 0
+    if (!Number.isSafeInteger(this.fetchFallbackMinRemainingMs) || this.fetchFallbackMinRemainingMs < 0) {
+      throw new HarnessError('fetchFallbackMinRemainingMs must be a nonnegative integer', 'WEB_INVALID_CONFIG')
+    }
   }
 
   /**
@@ -191,7 +215,7 @@ export class WebRuntime extends Service {
   listFetchProviders(): readonly WebProviderSelection[] {
     return [...this.fetchProviders.values()].map((provider) => ({
       id: provider.id,
-      selected: provider.id === this.fetchProviderId,
+      selected: this.fetchProviderIds.includes(provider.id),
       available: provider.available(),
     }))
   }
@@ -202,6 +226,14 @@ export class WebRuntime extends Service {
    */
   searchSelection(): { readonly ids: readonly string[]; readonly strategy: WebSearchStrategy } {
     return { ids: [...this.searchProviderIds], strategy: this.searchStrategy }
+  }
+
+  /**
+   * Report the active fetch selection for diagnostics.
+   * @returns selected ids in attempt order.
+   */
+  fetchSelection(): { readonly ids: readonly string[] } {
+    return { ids: [...this.fetchProviderIds] }
   }
 
   /**
@@ -237,11 +269,35 @@ export class WebRuntime extends Service {
   }
 
   /**
-   * Select a registered, usable fetch provider for subsequent calls.
+   * Select one registered, usable fetch provider for subsequent calls.
    * @param id - provider id to select.
    */
   selectFetchProvider(id: string): void {
-    this.fetchProviderId = this.resolveSelection(this.fetchProviders, id, 'fetch')
+    this.selectFetchProviders([id])
+  }
+
+  /**
+   * Select an ordered fetch fallback chain for subsequent calls.
+   * @param ids - registered, usable provider ids in attempt order.
+   */
+  selectFetchProviders(ids: readonly string[]): void {
+    if (ids.length === 0) {
+      throw new HarnessError('At least one web fetch provider id is required', 'WEB_INVALID_PROVIDER')
+    }
+    const normalized: string[] = []
+    const seen = new Set<string>()
+    for (const id of ids) {
+      const value = this.resolveSelection(this.fetchProviders, id, 'fetch')
+      if (seen.has(value)) {
+        throw new HarnessError(
+          `Web fetch provider "${value}" is listed more than once`,
+          'WEB_INVALID_PROVIDER',
+        )
+      }
+      seen.add(value)
+      normalized.push(value)
+    }
+    this.fetchProviderIds = normalized
   }
 
   /**
@@ -252,8 +308,8 @@ export class WebRuntime extends Service {
     for (const id of this.searchProviderIds) {
       this.resolveProvider(this.searchProviders, id, 'search')
     }
-    if (this.fetchProviderId !== undefined) {
-      this.resolveProvider(this.fetchProviders, this.fetchProviderId, 'fetch')
+    for (const id of this.fetchProviderIds) {
+      this.resolveProvider(this.fetchProviders, id, 'fetch')
     }
   }
 
@@ -307,17 +363,82 @@ export class WebRuntime extends Service {
   }
 
   /**
-   * Retrieve one URL through the selected provider.
+   * Retrieve one URL through a selected provider or ordered fallback chain.
+   * Caller cancellation, invalid URLs and target access limits end the chain.
    * @param request - the URL to fetch.
    * @param signal - cancellation forwarded to the provider.
-   * @returns the normalized resource.
+   * @returns the normalized resource, with chain provenance when several ids
+   *   are configured.
    */
   async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     if (request.url.trim().length === 0) {
       throw new HarnessError('Fetch URL must be non-empty', 'WEB_INVALID_REQUEST')
     }
-    const provider = this.resolveProvider(this.fetchProviders, this.fetchProviderId, 'fetch')
-    return provider.fetch(request, signal)
+    if (request.image === true) {
+      const providers = [...this.fetchProviders.values()].filter(provider =>
+        provider.supportsImages === true && provider.available())
+      if (providers.length !== 1) {
+        throw new HarnessError('Configure exactly one available provider for image reads', 'WEB_IMAGE_PROVIDER_UNAVAILABLE')
+      }
+      return providers[0]!.fetch(request, signal)
+    }
+    const providers = this.fetchProviderIds.length === 0
+      ? [this.resolveProvider(this.fetchProviders, undefined, 'fetch')]
+      : this.fetchProviderIds.map((id) => this.resolveProvider(this.fetchProviders, id, 'fetch'))
+    if (providers.length === 1) return providers[0]!.fetch(request, signal)
+
+    const outcomes: WebFetchBackendOutcome[] = []
+    let lastError: unknown
+    let unusable: { result: WebFetchResult; provider: string } | undefined
+    for (const provider of providers) {
+      try {
+        signal?.throwIfAborted()
+        if (outcomes.length > 0 && request.researchDeadline !== undefined
+          && request.researchDeadline - Date.now() < this.fetchFallbackMinRemainingMs) {
+          outcomes.push({ id: provider.id, ok: false, errorCode: 'WEB_FETCH_INSUFFICIENT_TIME' })
+          break
+        }
+        const result = await provider.fetch(request, signal)
+        if (this.fetchFallbackOnUnusable) {
+          const quality = inspectFetch(result)
+          if (quality.status === 'empty' || quality.status === 'thin'
+            || quality.status === 'rate_limited' || result.statusCode >= 500) {
+            unusable ??= { result, provider: provider.id }
+            outcomes.push({ id: provider.id, ok: false, errorCode: `WEB_FETCH_${quality.status.toUpperCase()}`,
+              ...(quality.detail === undefined ? {} : { error: quality.detail }) })
+            continue
+          }
+          // A backup 4xx or access interstitial does not supersede a primary response.
+          if (unusable !== undefined && (quality.status === 'http_error'
+            || quality.status === 'verification' || quality.status === 'login_required')) {
+            outcomes.push({ id: provider.id, ok: false, errorCode: `WEB_FETCH_${quality.status.toUpperCase()}` })
+            // Explicit target access restrictions are terminal for this request.
+            break
+          }
+        }
+        return {
+          ...result,
+          fetchedBy: provider.id,
+          backends: [...outcomes, { id: provider.id, ok: true }],
+        }
+      } catch (error) {
+        if (signal?.aborted === true) throw error
+        const code = errorCode(error)
+        if (code === 'WEB_INVALID_URL' && unusable === undefined) throw error
+        outcomes.push({
+          id: provider.id,
+          ok: false,
+          ...(code === undefined ? {} : { errorCode: code }),
+          error: truncate(errorMessage(error), 240),
+        })
+        lastError = error
+        if (code === 'WEB_INVALID_URL') break
+      }
+    }
+    if (unusable !== undefined) {
+      return { ...unusable.result, fetchedBy: unusable.provider, backends: outcomes }
+    }
+    throw aggregateFetchFailure(outcomes, lastError)
   }
 
   private async searchFused(
@@ -336,7 +457,7 @@ export class WebRuntime extends Service {
           { ...request, maxResults: candidateLimit },
           signal,
         )
-        return { id: provider.id, ok: true, result }
+        return { id: provider.id, ok: true, result, fetchedAt: new Date().toISOString() }
       } catch (error) {
         if (signal?.aborted === true) throw error
         return { id: provider.id, ok: false, error }
@@ -465,12 +586,28 @@ function aggregateSearchFailure(outcomes: readonly SearchCallOutcome[]): Harness
   )
 }
 
+/** Aggregate every failed fetch attempt into one stable error. */
+function aggregateFetchFailure(
+  outcomes: readonly WebFetchBackendOutcome[],
+  cause: unknown,
+): HarnessError {
+  const details = outcomes
+    .map((outcome) => `${outcome.id}: ${outcome.errorCode ?? 'failed'}`)
+    .join('; ')
+  return new HarnessError(
+    `All web fetch providers failed: ${details}`,
+    'WEB_FETCH_ALL_FAILED',
+    { cause },
+  )
+}
+
 /** Project one call outcome into model-facing backend diagnostics. */
 function toBackendOutcome(outcome: SearchCallOutcome): WebSearchBackendOutcome {
   if (outcome.ok) {
     return {
       id: outcome.id,
       ok: true,
+      fetchedAt: outcome.fetchedAt,
       sourceCount: outcome.result.sources.length,
       truncated: outcome.result.truncated,
     }
@@ -551,9 +688,36 @@ function resolveConfig(config: Config): ResolvedConfig {
     'searchCandidateLimit',
     config.searchCandidateLimit ?? DEFAULT_SEARCH_CANDIDATE_LIMIT,
   )
-  const fetchProviderId = config.fetchProvider === undefined
+  const fetchSingle = config.fetchProvider === undefined
     ? undefined
     : configuredId('fetchProvider', config.fetchProvider)
+  // An omitted array field materializes as []; treat it as "no fetch chain".
+  const fetchList = config.fetchProviders === undefined || config.fetchProviders.length === 0
+    ? undefined
+    : config.fetchProviders.map((id) => configuredId('fetchProviders', id))
+  if (fetchSingle !== undefined && fetchList !== undefined) {
+    throw new HarnessError(
+      'fetchProvider and fetchProviders are mutually exclusive',
+      'WEB_INVALID_CONFIG',
+    )
+  }
+
+  let fetchProviderIds: string[] = []
+  if (fetchList !== undefined) {
+    const seen = new Set<string>()
+    for (const id of fetchList) {
+      if (seen.has(id)) {
+        throw new HarnessError(
+          `fetchProviders contains "${id}" more than once`,
+          'WEB_INVALID_CONFIG',
+        )
+      }
+      seen.add(id)
+    }
+    fetchProviderIds = fetchList
+  } else if (fetchSingle !== undefined) {
+    fetchProviderIds = [fetchSingle]
+  }
 
   return {
     searchProviderIds,
@@ -562,7 +726,7 @@ function resolveConfig(config: Config): ResolvedConfig {
     searchConcurrency,
     searchTimeoutMs,
     searchCandidateLimit,
-    fetchProviderId,
+    fetchProviderIds,
   }
 }
 

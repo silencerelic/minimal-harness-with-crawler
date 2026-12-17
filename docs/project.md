@@ -11,8 +11,8 @@
 当前仓库 `agent-crawler-demo` 是一个最小可用的 Cordis Agent harness：
 
 - 运行时与 DSH 对齐：`@deepseek-ai/cordis@4.0.6-alpha.1`
-- 已有九个服务接缝与四个模型可见工具：`web_search`、`web_fetch`、`read`、`crawl_topic`
-- 已打通 CLI、模型适配器、搜索/抓取 provider、会话日志与 turn 循环
+- 已有十个服务接缝与六个模型可见工具：`web_search`、`web_fetch`、`read`、`crawl_topic`、`build_timeline`、`calculate_changes`
+- 已打通 CLI、模型适配器、搜索/抓取 provider、会话日志、turn 循环与图片输入
 - 164 个离线行为测试全部通过
 
 本项目在该基线上扩展为“深度网络信息爬取 + 事件逻辑归因”Agent，而不是
@@ -135,6 +135,7 @@ M-001 已落地的部分：
 | `src/plugins/tools/crawl` | 已实现 | 模型可见的 `crawl_topic` 工具、摘要与提示词分段 |
 | `src/plugins/websearch/brave` | 已实现 | Brave Web Search provider；`acd crawl` 不经过模型获取种子 |
 | `src/plugins/websearch/tavily` | 已实现 | Tavily Search provider；默认对话 profile 的搜索接缝，另有 `crawl.tavily` 无模型 profile |
+| `src/plugins/websearch/serper` | 已实现 | [Serper Search provider](packages/web-search-serper.md)；用于 `chat.serper` 和 `crawl.serper` |
 | `src/plugins/providers/web-fetch-firecrawl` | 已实现 | Firecrawl `/v2/scrape` 抓取 provider；处理 JS/反爬页，编排仍归 `ctx.crawl` |
 | `src/knowledge` | 待开始 | Document、Source、Entity、Event、Claim、Evidence 数据模型 |
 | `src/attribution` | 待开始 | 事件图、引用链、冲突检测、归因置信度 |
@@ -143,13 +144,14 @@ M-001 已落地的部分：
 
 M-001 配置与行为：
 
-- `acd crawl <topic>` 加载 `cordis.crawl.yml`，直接调用 `ctx.crawl.run()`；只需
+- `acd crawl <topic>` 加载 `profiles/cordis.crawl.yml`，直接调用 `ctx.crawl.run()`；只需
   `BRAVE_SEARCH_API_KEY`，不需要模型凭据。没有 Brave 时可用
-  `cordis.crawl.deepseek.yml`（只需 `DEEPSEEK_API_KEY`）或
-  `cordis.crawl.firecrawl.yml`（DeepSeek 搜索 + Firecrawl 抓取，Firecrawl key 可省略）
-  或 `cordis.crawl.tavily.yml`（Tavily 搜索 + Firecrawl 抓取，需要
-  `TAVILY_API_KEY`）。需要多 backend 融合时使用 `cordis.crawl.fusion.yml`
-  或完整 profile `cordis.fusion.yml`，同时需要 `TAVILY_API_KEY` 与
+  `profiles/cordis.crawl.deepseek.yml`（只需 `DEEPSEEK_API_KEY`）或
+  `profiles/cordis.crawl.firecrawl.yml`（DeepSeek 搜索 + Firecrawl 抓取，Firecrawl key 可省略）
+  或 `profiles/cordis.crawl.tavily.yml`（Tavily 搜索 + Firecrawl 抓取，需要
+  `TAVILY_API_KEY`）。需要抓取失败降级时用 `crawl.fallback` preset；需要多
+  backend 融合时使用 `profiles/cordis.crawl.fusion.yml`
+  或完整 profile `profiles/cordis.fusion.yml`，同时需要 `TAVILY_API_KEY` 与
   `DEEPSEEK_API_KEY`。
 - 默认每任务最多 40 篇成功文档；全局并发 4；同站请求串行且间隔 1 秒。
 - 查询模板：`{topic}`、最新消息、官方、新闻、评测。
@@ -166,7 +168,7 @@ M-001 配置与行为：
 - 每个注册都通过 `ctx.effect()` / `ctx.on()` 安装，返回 disposer。
 - 模型可见内容必须有对应的 session 事件。
 - 测试保持离线、可重复、无需真实凭据。
-- 新增能力同时补齐测试与文档，并检查 `cordis.yml`、tsconfig 等耦合文件。
+- 新增能力同时补齐测试与文档，并检查 `profiles/cordis.yml`、tsconfig 等耦合文件。
 - 抓取实现必须内置超时、失败隔离、按域限速和预算上限。
 
 ## 9. 里程碑

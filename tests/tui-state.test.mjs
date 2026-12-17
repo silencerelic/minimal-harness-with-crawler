@@ -8,8 +8,10 @@ import {
   applyConversationState,
   applySessionEvent,
   applyTurnOutcome,
+  attachImage,
   backspaceInput,
   clearInput,
+  clearText,
   createTuiState,
   historyNext,
   historyPrev,
@@ -18,6 +20,7 @@ import {
   moveHistory,
   openHistory,
   rememberInput,
+  removeLastAttachment,
   scrollBy,
 } from '../lib/app/tui/state.js'
 
@@ -85,6 +88,7 @@ test('session events project into transcript entries and match tool results', ()
   assert.match(tool.detail, /query=黄仁勋/)
   assert.equal(tool.status, 'ok')
   assert.match(tool.summary, /8 个来源/)
+  assert.match(tool.body, /8 个来源/)
   assert.equal(state.status, 'idle')
 })
 
@@ -130,6 +134,28 @@ test('a new session clears the transcript and scroll state', () => {
   assert.equal(state.input, '')
   assert.equal(state.scroll, 0)
   assert.equal(state.sessionId, 'session-b')
+})
+
+test('attachments survive text clearing and clear with the input or session reset', () => {
+  const image = { type: 'image', mediaType: 'image/png', data: 'AA==', name: 'photo.png' }
+  let state = createTuiState(snapshot)
+  state = attachImage(state, image)
+  state = attachImage(state, { ...image, name: 'second.png' })
+  assert.equal(state.attachments.length, 2)
+
+  state = insertInput(state, '描述')
+  state = clearText(state)
+  assert.equal(state.input, '')
+  assert.equal(state.attachments.length, 2)
+
+  state = removeLastAttachment(state)
+  assert.equal(state.attachments.length, 1)
+  state = clearInput(state)
+  assert.equal(state.attachments.length, 0)
+
+  state = attachImage(state, image)
+  state = applyConversationState(state, { ...snapshot, sessionId: 'session-b' })
+  assert.equal(state.attachments.length, 0)
 })
 
 test('input editing works in code points and preserves history drafts', () => {

@@ -9,11 +9,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { HarnessError } from '../error/index.ts'
 import { isRecord } from '../util/guards.ts'
-import type { TextBlock, ToolSchema } from '../llm/index.ts'
+import type { ToolSchema } from '../llm/index.ts'
+import { ToolImageResult } from './types.ts'
 import type { ExecuteOptions, ToolCall, ToolDefinition, ToolResult, ToolRunContext } from './types.ts'
 
 export type { ExecuteOptions, ToolCall, ToolDefinition, ToolResult, ToolRunContext } from './types.ts'
-export { defineTool } from './types.ts'
+export { defineTool, ToolImageResult } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -145,6 +146,8 @@ export class ToolsService extends Service {
     }
 
     const exec: ToolRunContext = {
+      ...(options.question === undefined ? {} : { question: options.question }),
+      ...(options.researchDeadline === undefined ? {} : { researchDeadline: options.researchDeadline }),
       toolCallId: call.id,
       signal: options.signal ?? new AbortController().signal,
       agent: options.agent,
@@ -167,8 +170,9 @@ export class ToolsService extends Service {
 }
 
 /** Normalize a tool's canonical value into model-facing content blocks. */
-function toContent(value: unknown): readonly TextBlock[] {
+function toContent(value: unknown): ToolResult['content'] {
   if (typeof value === 'string') return [{ type: 'text', text: value }]
+  if (value instanceof ToolImageResult) return [{ type: 'text', text: value.text }, ...value.images]
   try {
     return [{ type: 'text', text: JSON.stringify(value, null, 2) ?? 'null' }]
   } catch {

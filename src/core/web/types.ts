@@ -18,14 +18,22 @@ export interface WebSearchRequest {
   readonly maxResults?: number
 }
 
+/** A provider's excerpt and its own date label, which can be relative. */
+export interface SearchExcerpt {
+  readonly snippet?: string
+  readonly dateLabel?: string
+  /** Publication date explicitly provided by the search backend. */
+  readonly publishedAt?: string
+}
+
 /** One citeable search source. */
-export interface WebSearchSource {
+export interface WebSearchSource extends SearchExcerpt {
   /** Canonical URL. */
   readonly url: string
   /** Page title, when the provider returns one. */
   readonly title?: string
-  /** Short display excerpt. */
-  readonly snippet?: string
+  /** Per-backend evidence for this URL before rank-based metadata selection. */
+  readonly observations?: readonly (SearchExcerpt & { readonly provider: string })[]
   /** Longer excerpt intended for model reading. */
   readonly summary?: string
   /**
@@ -37,6 +45,8 @@ export interface WebSearchSource {
 
 /** Outcome of one backend participating in a fused search. */
 export interface WebSearchBackendOutcome {
+  /** UTC receipt time of a successful provider response. */
+  readonly fetchedAt?: string
   /** Stable provider id. */
   readonly id: string
   /** True when this backend returned sources. */
@@ -70,6 +80,10 @@ export interface WebSearchResult {
 export interface WebFetchRequest {
   /** Absolute URL to retrieve. */
   readonly url: string
+  /** Read explicitly requested image bytes using a capable provider. */
+  readonly image?: boolean
+  /** Caller deadline used to decide whether a fallback can finish. */
+  readonly researchDeadline?: number
 }
 
 /** Decoded fetch body, classified by content kind. */
@@ -77,16 +91,47 @@ export type WebFetchBody =
   | { readonly kind: 'html'; readonly content: string }
   | { readonly kind: 'text'; readonly content: string }
 
+/** Outcome of one backend participating in a fetch fallback chain. */
+export interface WebFetchBackendOutcome {
+  /** Stable provider id. */
+  readonly id: string
+  /** True when this backend produced the returned resource. */
+  readonly ok: boolean
+  /** Stable error code when `ok` is false. */
+  readonly errorCode?: string
+  /** Short failure detail when `ok` is false. */
+  readonly error?: string
+}
+
 /** Normalized fetch outcome. A non-2xx response is a result, not an error. */
 export interface WebFetchResult {
+  /** Modification and archive capture labels supplied by the provider. */
+  readonly updatedAt?: string
+  readonly archivedAt?: string
+  /** Page publication metadata supplied independently of the body. */
+  readonly publishedAt?: string
   /** Final URL after allowed redirects. */
   readonly url: string
   /** HTTP status code. */
   readonly statusCode: number
   /** Decoded body. */
   readonly body: WebFetchBody
+  /** Bounded, validated image bytes returned for an explicit image request. */
+  readonly image?: { readonly mediaType: string; readonly data: string }
+  /** Delay advertised by a target server, if supplied. */
+  readonly retryAfterMs?: number
   /** True when the provider capped the body. */
   readonly truncated: boolean
+  /**
+   * Provider id that served the result. Present only when a fetch fallback
+   * chain is configured.
+   */
+  readonly fetchedBy?: string
+  /**
+   * Per-backend outcomes for a fetch fallback chain, in attempt order. Omitted
+   * for a single-provider fetch, where a failure is thrown instead.
+   */
+  readonly backends?: readonly WebFetchBackendOutcome[]
 }
 
 /** A search-capable backend registered on `ctx.web`. */
@@ -118,6 +163,8 @@ export interface WebProviderSelection {
 export interface WebFetchProvider {
   /** Stable provider id, unique within the fetch registry. */
   readonly id: string
+  /** Whether this provider can return validated image bytes. */
+  readonly supportsImages?: boolean
   /** Cheap local usability check; must not make network calls. */
   available(): boolean
   /**

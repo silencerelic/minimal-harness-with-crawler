@@ -8,7 +8,7 @@ Calls `GET /res/v1/web/search` with `q`, `count`, and `safesearch`, sending the
 subscription token in `X-Subscription-Token`. Results are mapped from
 `web.results` (`description` → `snippet`) and deduped by URL. No model call is
 involved, which makes this the seed provider for the model-free crawl profile
-(`cordis.crawl.yml`, `acd crawl <topic>`).
+(`profiles/cordis.crawl.yml`, `acd crawl <topic>`).
 
 Config: `apiKey` / `apiKeyEnv` (default `BRAVE_SEARCH_API_KEY`), `baseURL`,
 `count`, and `safesearch`. A missing credential or an invalid count/safesearch

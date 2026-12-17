@@ -3,12 +3,12 @@
 # `acd crawl --preset crawl.fusion <topic>` queries Tavily and DeepSeek for
 # seeds, fuses and dedupes their results with RRF, then scrapes through
 # Firecrawl. Crawl still owns budgets, same-site following, extraction, and
-# JSONL provenance.
+# JSONL provenance. For an opt-in HTTP fallback use the `crawl.fallback` preset.
 #
 # Requires TAVILY_API_KEY and DEEPSEEK_API_KEY. FIRECRAWL_API_KEY is optional.
 
 - id: web
-  name: './lib/core/web/index.js'
+  name: '#core/web'
   config:
     searchProviders: [tavily, deepseek]
     searchStrategy: rrf
@@ -19,7 +19,7 @@
     fetchProvider: firecrawl
 
 - id: web-search-tavily
-  name: './lib/plugins/websearch/tavily/index.js'
+  name: '#plugin/web-search-tavily'
   config:
     apiKeyEnv: TAVILY_API_KEY
     baseURL: https://api.tavily.com
@@ -27,7 +27,7 @@
     maxResults: 8
 
 - id: web-search-deepseek
-  name: './lib/plugins/websearch/deepseek/index.js'
+  name: '#plugin/web-search-deepseek'
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseURL: https://api.deepseek.com/anthropic/v1
@@ -35,7 +35,7 @@
     maxUses: 5
 
 - id: web-fetch-firecrawl
-  name: './lib/plugins/providers/web-fetch-firecrawl/index.js'
+  name: '#plugin/web-fetch-firecrawl'
   config:
     apiKeyEnv: FIRECRAWL_API_KEY
     baseURL: https://api.firecrawl.dev/v2
@@ -46,7 +46,7 @@
     maxAgeMs: 0
 
 - id: crawl
-  name: './lib/core/crawl/index.js'
+  name: '#core/crawl'
   config:
     outputDir: data
     concurrency: 4

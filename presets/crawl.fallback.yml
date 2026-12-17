@@ -1,0 +1,59 @@
+# Resilient crawl preset: Firecrawl first, plain HTTP as an ordered fallback.
+#
+# Use with: pnpm acd crawl --preset crawl.fallback <topic>
+# Requires: DEEPSEEK_API_KEY for search. FIRECRAWL_API_KEY is optional.
+#
+# This is a complete, standalone profile. It trades some average page quality
+# for availability: pages Firecrawl cannot scrape (quota exhaustion, JS-heavy
+# or anti-bot pages) are retried with anonymous HTTP, which often returns a
+# thinner body. Documents record `fetchedBy` so the fallback pages stay
+# identifiable in the JSONL dataset.
+#
+# Provider timeouts are ordered so a *hung* Firecrawl request becomes a
+# provider failure (30s + 5s internal) instead of consuming the whole crawl
+# budget (60s); the remaining budget is available to the HTTP fallback.
+
+- id: web
+  name: '#core/web'
+  config:
+    searchProvider: deepseek
+    fetchProviders: [firecrawl, http]
+
+- id: web-search-deepseek
+  name: '#plugin/web-search-deepseek'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: https://api.deepseek.com/anthropic/v1
+    model: deepseek-v4-flash
+    maxUses: 5
+
+- id: web-fetch-http
+  name: '#plugin/web-fetch-http'
+  config:
+    timeoutMs: 30000
+    maxBodyChars: 100000
+
+- id: web-fetch-firecrawl
+  name: '#plugin/web-fetch-firecrawl'
+  config:
+    apiKeyEnv: FIRECRAWL_API_KEY
+    baseURL: https://api.firecrawl.dev/v2
+    timeoutMs: 30000
+    maxBodyChars: 100000
+    onlyMainContent: false
+    waitForMs: 0
+    maxAgeMs: 0
+
+- id: crawl
+  name: '#core/crawl'
+  config:
+    outputDir: data
+    concurrency: 4
+    maxPages: 40
+    maxDepth: 1
+    perHostDelayMs: 1000
+    timeoutMs: 60000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8

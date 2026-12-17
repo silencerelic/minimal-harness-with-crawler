@@ -25,6 +25,7 @@ test('crawl viewer renders a Chinese summary and failure records', async (t) => 
       contentHash: 'a'.repeat(64),
       title: '官方公告',
       siteName: '示例站',
+      fetchedBy: 'firecrawl',
       publishedAt: '2026-06-02',
       text: '《影之刃零》发售日延期至 2026-10-29。',
     },
@@ -50,6 +51,7 @@ test('crawl viewer renders a Chinese summary and failure records', async (t) => 
   assert.match(stdout, /抓取失败 1 条/)
   assert.match(stdout, /搜索失败 1 条/)
   assert.match(stdout, /官方公告/)
+  assert.match(stdout, /抓取来源：firecrawl/)
   assert.match(stdout, /发售日延期至 2026-10-29/)
   assert.match(stdout, /\[抓取失败\] https:\/\/example\.com\/blocked/)
   assert.match(stdout, /HTTP 403/)

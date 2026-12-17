@@ -14,6 +14,7 @@ import {
   BlockAssembler,
   createAssistantMessage,
   createToolResultMessage,
+  createUserMessage,
 } from '../llm/index.ts'
 import type { FinishReason, TextBlock, ToolCallBlock } from '../llm/index.ts'
 import type { SessionId } from '../session/index.ts'
@@ -50,6 +51,12 @@ interface StepOutput {
 export interface RunTurnOptions {
   /** Cancels the turn before or during any model or tool step. */
   readonly signal?: AbortSignal
+  /** Ends tool use and reserves one model request to answer from existing evidence. */
+  readonly finalizeSignal?: AbortSignal
+  /** Absolute research deadline exposed to tools that report time remaining. */
+  readonly researchDeadline?: number
+  /** Lets an in-flight model step finish after tool use ends. Defaults to finalizeSignal. */
+  readonly finalizeModelSignal?: AbortSignal
 }
 
 /**
@@ -92,9 +99,15 @@ export class AgentLoop extends Service {
       throw new HarnessError(`Agent ${agent.id} is not live in this registry`, 'AGENT_NOT_LIVE')
     }
 
-    const signal = options.signal
+    const { signal, finalizeSignal, finalizeModelSignal = finalizeSignal } = options
+    const researchSignal = signal === undefined ? finalizeSignal
+      : finalizeSignal === undefined ? signal : AbortSignal.any([signal, finalizeSignal])
+    const modelSignal = signal === undefined ? finalizeModelSignal
+      : finalizeModelSignal === undefined ? signal : AbortSignal.any([signal, finalizeModelSignal])
     throwIfTurnAborted(signal)
     const session = agent.sessionId
+    const input = this.ctx.sessions.events(session).findLast(event => event.type === 'user/message')
+    const question = input?.message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n') ?? ''
     const turnId = randomUUID()
     let completed = false
 
@@ -102,11 +115,17 @@ export class AgentLoop extends Service {
 
     try {
       for (let step = 0; step < this.maxSteps; step++) {
+        if (finalizeSignal !== undefined && (finalizeSignal.aborted || step === this.maxSteps - 1)) {
+          await this.finalize(session, question, signal)
+          completed = true
+          break
+        }
         let output: StepOutput
         try {
-          output = await this.streamStep(session, signal)
+          output = await this.streamStep(session, question, modelSignal)
         } catch (error) {
           if (signal?.aborted === true) throw turnAborted(error)
+          if (finalizeSignal?.aborted === true) continue
           throw error
         }
         if (output.finish.kind === 'error' || output.finish.kind === 'aborted') {
@@ -123,7 +142,7 @@ export class AgentLoop extends Service {
         // Always close an already-committed tool batch, even when cancellation
         // raced the stream, so every tool call has a matching result.
         try {
-          await this.dispatchTools(agent, session, output.calls, signal)
+          await this.dispatchTools(agent, session, question, output.calls, researchSignal, options.researchDeadline)
         } catch (error) {
           if (signal?.aborted === true) throw turnAborted(error)
           throw error
@@ -142,17 +161,34 @@ export class AgentLoop extends Service {
     return { id: randomUUID(), sessionId: options.sessionId }
   }
 
+  private async finalize(session: SessionId, question: string, signal: AbortSignal | undefined): Promise<void> {
+    throwIfTurnAborted(signal)
+    this.ctx.sessions.append(session, {
+      type: 'user/message',
+      message: createUserMessage({ content: [{
+        type: 'text',
+        text: 'Research time has ended. Answer the original request from the evidence collected, in the requested format. Include citations only if the format permits them.',
+      }] }),
+    })
+    const output = await this.streamStep(session, question, signal, true)
+    if (output.finish.kind !== 'stop' || output.calls.length > 0 || !output.text.trim()) {
+      throw new HarnessError('The model did not complete a textual answer in the final step', 'TURN_FINALIZATION_FAILED')
+    }
+  }
+
   /** Run one model step and commit its assistant message. */
-  private async streamStep(session: SessionId, signal?: AbortSignal): Promise<StepOutput> {
+  private async streamStep(session: SessionId, question: string, signal?: AbortSignal, final = false): Promise<StepOutput> {
+    throwIfTurnAborted(signal)
     const meta = this.ctx.sessions.meta(session)
-    const system = this.ctx.systemPrompt.assemble(meta.cwd === undefined ? {} : { cwd: meta.cwd })
+    const system = this.ctx.systemPrompt.assemble({ ...meta, question, sessionId: session })
     const messages = this.ctx.sessions.deriveMessages(session)
-    const tools = this.ctx.tools.schemas()
+    const tools = final ? [] : this.ctx.tools.schemas()
 
     const route = this.ctx.llm.resolveRoute()
     const assembler = new BlockAssembler()
-    const stream = this.ctx.llm.stream({ system, messages, tools }, signal)
+    const stream = this.ctx.llm.stream({ system, messages, tools, phase: final ? 'final' : 'research' }, signal)
     for await (const chunk of stream) assembler.push(chunk)
+    throwIfTurnAborted(signal)
 
     const content = assembler.blocks()
     const text = content
@@ -183,8 +219,10 @@ export class AgentLoop extends Service {
   private async dispatchTools(
     agent: Agent,
     session: SessionId,
+    question: string,
     calls: readonly RequestedCall[],
     signal?: AbortSignal,
+    researchDeadline?: number,
   ): Promise<void> {
     const results: Array<ToolResult | undefined> = new Array(calls.length)
     const batch: ToolCall[] = []
@@ -216,6 +254,8 @@ export class AgentLoop extends Service {
       try {
         const executed = await this.ctx.tools.execute(batch, {
           agent,
+          question,
+          ...(researchDeadline === undefined ? {} : { researchDeadline }),
           ...(signal === undefined ? {} : { signal }),
         })
         executed.forEach((result, offset) => {

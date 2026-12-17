@@ -10,7 +10,7 @@ translation and SSE parsing with the other OpenAI-compatible providers.
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseURL: https://api.deepseek.com
-    model: deepseek-chat
+    model: deepseek-flash
 ```
 
 Keep exactly one LLM adapter mounted per profile; `ctx.llm` rejects ambiguous

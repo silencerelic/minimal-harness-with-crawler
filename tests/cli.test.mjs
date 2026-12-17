@@ -28,9 +28,9 @@ test('parseArgs resolves defaults, flags, and positional text', () => {
   })
   assert.deepEqual(parseArgs(['-h']), { configPath: DEFAULT_CONFIG_PATH, help: true })
   assert.deepEqual(parseArgs(['--plain']), { configPath: DEFAULT_CONFIG_PATH, plain: true })
-  assert.deepEqual(parseArgs(['--preset', 'chat.seed']), {
+  assert.deepEqual(parseArgs(['--preset', 'chat.fusion']), {
     configPath: DEFAULT_CONFIG_PATH,
-    preset: 'chat.seed',
+    preset: 'chat.fusion',
   })
   assert.deepEqual(parseArgs(['--list-presets']), {
     configPath: DEFAULT_CONFIG_PATH,
@@ -44,7 +44,7 @@ test('parseArgs rejects unknown options and missing values', () => {
   assert.throws(() => parseArgs(['--prompt']), (error) => error.code === 'CLI_INVALID_ARGS')
   assert.throws(() => parseArgs(['crawl', '--plain', 'topic']), (error) => error.code === 'CLI_INVALID_ARGS')
   assert.throws(
-    () => parseArgs(['--preset', 'chat.seed', '--config', 'x.yml']),
+    () => parseArgs(['--preset', 'chat.fusion', '--config', 'x.yml']),
     (error) => error.code === 'CLI_INVALID_ARGS',
   )
 })
@@ -133,11 +133,9 @@ test('acd boots the real tree, runs a tool turn, and prints the transcript', asy
 
   const dir = await mkdtemp(join(tmpdir(), 'acd-cli-'))
   const configPath = join(dir, 'cordis.yml')
-  const source = await readFile(new URL('../cordis.yml', import.meta.url), 'utf8')
-  const libPath = new URL('../lib/', import.meta.url).pathname
+  const source = await readFile(new URL('../profiles/cordis.yml', import.meta.url), 'utf8')
   const patched = source
     .replace('baseURL: https://api.deepseek.com\n', `baseURL: ${base}\n`)
-    .replaceAll("'./lib/", `'${libPath}`)
   assert.notEqual(patched, source, 'the profile must contain the model base URL')
   await writeFile(configPath, patched, 'utf8')
 
@@ -195,11 +193,9 @@ test('acd crawl runs a model-free crawl against the crawl profile', async () => 
   const dir = await mkdtemp(join(tmpdir(), 'acd-crawl-'))
   const dataDir = await mkdtemp(join(tmpdir(), 'acd-crawl-data-'))
   const configPath = join(dir, 'cordis.crawl.yml')
-  const source = await readFile(new URL('../cordis.crawl.yml', import.meta.url), 'utf8')
-  const libPath = new URL('../lib/', import.meta.url).pathname
+  const source = await readFile(new URL('../profiles/cordis.crawl.yml', import.meta.url), 'utf8')
   const patched = source
     .replace('baseURL: https://api.search.brave.com/res/v1', `baseURL: ${base}`)
-    .replaceAll("'./lib/", `'${libPath}`)
     .replace('    outputDir: data', `    outputDir: ${dataDir}`)
     .replace('    perHostDelayMs: 1000', '    perHostDelayMs: 0')
     .replace('    maxPages: 40', '    maxPages: 5')

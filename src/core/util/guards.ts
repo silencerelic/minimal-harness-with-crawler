@@ -11,3 +11,10 @@
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
+
+/** Preserve a provider's single-line date label, including relative or partial dates. */
+export function dateLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const label = value.trim()
+  return label && label.length <= 100 && !/[\r\n]/.test(label) ? label : undefined
+}

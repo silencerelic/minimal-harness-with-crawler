@@ -11,6 +11,7 @@ import type { CrawlService } from '../core/crawl/index.ts'
 import { HarnessError } from '../core/error/index.ts'
 import { createUserMessage } from '../core/llm/index.ts'
 import { CRAWL_COMMAND, parseArgs, printUsage } from './args.ts'
+import { readImage } from './image.ts'
 import { mountTree } from './mount.ts'
 import { formatPresetList, resolvePreset } from './presets.ts'
 import { runRepl } from './repl.ts'
@@ -87,11 +88,17 @@ export async function main(argv: readonly string[]): Promise<number> {
     }
 
     const prompt = options.prompt
+    const image = options.image === undefined ? undefined : await readImage(options.image)
     const cwd = process.cwd()
     const sessionId = ctx.sessions.create({ cwd })
     ctx.sessions.append(sessionId, {
       type: 'user/message',
-      message: createUserMessage({ content: [{ type: 'text', text: prompt }] }),
+      message: createUserMessage({
+        content: [
+          { type: 'text', text: prompt },
+          ...(image === undefined ? [] : [image]),
+        ],
+      }),
     })
     const agent = await ctx.agents.create({ sessionId })
     await ctx.agentLoop.runTurn(agent)

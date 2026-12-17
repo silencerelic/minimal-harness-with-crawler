@@ -3,8 +3,11 @@
  * @module @agent-crawler/plugins/providers/web-fetch-http/provider
  */
 
+import { EnvHttpProxyAgent, fetch as transportFetch, type Dispatcher } from 'undici'
 import { HarnessError } from '../../../core/error/index.ts'
+import { detectImageMediaType } from '../../../core/util/image.ts'
 import type { WebFetchProvider, WebFetchRequest, WebFetchResult } from '../../../core/web/index.ts'
+import { publicLookup, validatePublicTarget } from './public-address.ts'
 
 /** Provider id used in `ctx.web` configuration. */
 export const FETCH_PROVIDER_ID = 'http'
@@ -21,16 +24,29 @@ export interface HttpFetchOptions {
   readonly maxRedirects: number
   /** `User-Agent` header sent on every request. */
   readonly userAgent: string
+  /** Restrict this provider to public targets, including redirects. */
+  readonly publicOnly?: boolean
 }
+
+const MAX_IMAGE_BYTES = 1_500_000
 
 /** Anonymous HTTP(S) fetch provider. */
 export class HttpFetchProvider implements WebFetchProvider {
   readonly id = FETCH_PROVIDER_ID
+  readonly supportsImages: boolean
+  private readonly dispatcher: Dispatcher | undefined
 
   /**
    * @param options - resolved transport limits.
    */
-  constructor(readonly options: HttpFetchOptions) {}
+  constructor(readonly options: HttpFetchOptions) {
+    this.supportsImages = options.publicOnly === true
+    this.dispatcher = this.supportsImages ? new EnvHttpProxyAgent({ connect: { lookup: publicLookup } }) : undefined
+  }
+
+  async dispose(): Promise<void> {
+    await this.dispatcher?.destroy()
+  }
 
   /** @returns whether the provider can fetch (always true for anonymous HTTP). */
   available(): boolean {
@@ -51,17 +67,24 @@ export class HttpFetchProvider implements WebFetchProvider {
     let hops = 0
 
     while (true) {
-      let response: Response
+      composed.throwIfAborted()
+      let response: Response | Awaited<ReturnType<typeof transportFetch>>
       try {
-        response = await globalThis.fetch(current, {
-          redirect: 'manual',
+        if (this.dispatcher !== undefined) await validatePublicTarget(current, composed)
+        composed.throwIfAborted()
+        const init = {
+          redirect: 'manual' as const,
           signal: composed,
           headers: {
             'user-agent': this.options.userAgent,
-            accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+            accept: request.image ? 'image/png,image/jpeg,image/webp,image/gif'
+              : 'text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.8',
           },
-        })
+        }
+        response = this.dispatcher === undefined ? await globalThis.fetch(current, init)
+          : await transportFetch(current, { ...init, dispatcher: this.dispatcher })
       } catch (error) {
+        if (signal?.aborted || error instanceof HarnessError) throw error
         throw new HarnessError(
           `Failed to fetch ${current.href}: ${error instanceof Error ? error.message : String(error)}`,
           'WEB_FETCH_FAILED',
@@ -78,30 +101,43 @@ export class HttpFetchProvider implements WebFetchProvider {
             'WEB_TOO_MANY_REDIRECTS',
           )
         }
-        const next = parseUrl(new URL(location, current).href)
         await response.body?.cancel()
-        current = next
+        current = parseUrl(new URL(location, current).href)
         hops++
         continue
       }
 
-      return await this.read(response, current)
+      return await this.read(response, current, request.image === true)
     }
   }
 
-  private async read(response: Response, url: URL): Promise<WebFetchResult> {
+  private async read(response: Response | Awaited<ReturnType<typeof transportFetch>>, url: URL, readImage: boolean): Promise<WebFetchResult> {
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
-    const { text, truncated } = await readBody(
-      response,
-      this.options.maxResponseBytes,
-      this.options.maxBodyChars,
-    )
+    const imageRequested = readImage && response.ok
+    const { data, truncated } = await readBody(response, imageRequested
+      ? Math.min(MAX_IMAGE_BYTES, this.options.maxResponseBytes) : this.options.maxResponseBytes)
+    const mediaType = imageRequested ? detectImageMediaType(data) : undefined
+    if (imageRequested && (truncated || mediaType === undefined
+      || contentType.startsWith('image/') && contentType.split(';', 1)[0] !== mediaType)) {
+      throw new HarnessError('Expected a supported image within the download size limit', 'WEB_INVALID_IMAGE')
+    }
+    const decoded = mediaType === undefined ? new TextDecoder().decode(data) : ''
+    const text = decoded.slice(0, this.options.maxBodyChars)
+    const delay = response.headers.get('retry-after')
+    const retryAfterMs = delay === null ? undefined
+      : /^\d{1,9}$/.test(delay) ? Number(delay) * 1000 : Math.max(0, Date.parse(delay) - Date.now())
+    const updatedAt = response.headers.get('last-modified')
+    const archivedAt = response.headers.get('memento-datetime')
     const kind = contentType.includes('html') ? 'html' : 'text'
     return {
       url: url.href,
+      ...(updatedAt ? { updatedAt } : {}),
+      ...(archivedAt ? { archivedAt } : {}),
       statusCode: response.status,
       body: { kind, content: text },
-      truncated,
+      truncated: truncated || text.length < decoded.length,
+      ...(mediaType === undefined ? {} : { image: { mediaType, data: data.toString('base64') } }),
+      ...(retryAfterMs !== undefined && Number.isFinite(retryAfterMs) ? { retryAfterMs } : {}),
     }
   }
 }
@@ -120,13 +156,12 @@ function parseUrl(input: string): URL {
   return url
 }
 
-/** Read a response body under byte and character caps. */
+/** Read a response body under a byte cap. */
 async function readBody(
-  response: Response,
+  response: Response | Awaited<ReturnType<typeof transportFetch>>,
   maxBytes: number,
-  maxChars: number,
-): Promise<{ text: string; truncated: boolean }> {
-  if (!response.body) return { text: '', truncated: false }
+): Promise<{ data: Buffer; truncated: boolean }> {
+  if (!response.body) return { data: Buffer.alloc(0), truncated: false }
 
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
@@ -139,7 +174,10 @@ async function readBody(
       if (done) break
       if (bytes + value.byteLength > maxBytes) {
         const remaining = maxBytes - bytes
-        if (remaining > 0) chunks.push(value.subarray(0, remaining))
+        if (remaining > 0) {
+          chunks.push(value.subarray(0, remaining))
+          bytes += remaining
+        }
         truncated = true
         await reader.cancel()
         break
@@ -151,21 +189,5 @@ async function readBody(
     reader.releaseLock()
   }
 
-  let text = new TextDecoder().decode(concatBytes(chunks, bytes))
-  if (text.length > maxChars) {
-    text = text.slice(0, maxChars)
-    truncated = true
-  }
-  return { text, truncated }
-}
-
-/** Concatenate byte chunks without an intermediate string copy. */
-function concatBytes(chunks: readonly Uint8Array[], total: number): Uint8Array {
-  const merged = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    merged.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return merged
+  return { data: Buffer.concat(chunks, bytes), truncated }
 }

@@ -270,6 +270,21 @@ function parseBlocks(value: unknown, role: Message['role'], file: string, lineNu
         arguments: text(raw.arguments, file, lineNumber),
       }
     }
+    if (raw.type === 'image') {
+      if (role === 'assistant') throw invalid(file, lineNumber, 'images require a user or tool message')
+      const mediaType = text(raw.mediaType, file, lineNumber)
+      const data = text(raw.data, file, lineNumber)
+      if (!mediaType.startsWith('image/')) {
+        throw invalid(file, lineNumber, 'image mediaType must be an image/* MIME type')
+      }
+      if (data.length === 0) throw invalid(file, lineNumber, 'image data must be non-empty base64')
+      return {
+        type: 'image',
+        mediaType,
+        data,
+        ...(typeof raw.name === 'string' && raw.name.length > 0 ? { name: raw.name } : {}),
+      }
+    }
     throw invalid(file, lineNumber, `unknown content block "${raw.type}"`)
   })
 }
@@ -325,6 +340,8 @@ function titleOf(events: readonly SessionEvent[]): string | undefined {
       .replace(/\s+/g, ' ')
       .trim()
     if (text.length > 0) return text.length <= 60 ? text : `${text.slice(0, 59)}…`
+    const images = event.message.content.filter((block) => block.type === 'image').length
+    if (images > 0) return images === 1 ? '[图片]' : `[图片 ×${images}]`
   }
   return undefined
 }

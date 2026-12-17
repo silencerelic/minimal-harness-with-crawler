@@ -1,18 +1,19 @@
 # Crawl profile with Tavily search and Firecrawl scraping.
 #
 # Used by `acd crawl --preset crawl.tavily <topic>`. Search consumes
-# TAVILY_API_KEY; scraping goes through Firecrawl, whose key is optional.
-# The crawl service still owns dedupe, same-site following, extraction, the
-# quality gate, and JSONL provenance.
+# TAVILY_API_KEY; scraping goes through Firecrawl, whose key is optional. The
+# crawl service still owns dedupe, same-site following, extraction, the quality
+# gate, and JSONL provenance. For an opt-in HTTP fallback use the
+# `crawl.fallback` preset.
 
 - id: web
-  name: './lib/core/web/index.js'
+  name: '#core/web'
   config:
     searchProvider: tavily
     fetchProvider: firecrawl
 
 - id: web-search-tavily
-  name: './lib/plugins/websearch/tavily/index.js'
+  name: '#plugin/web-search-tavily'
   config:
     apiKeyEnv: TAVILY_API_KEY
     baseURL: https://api.tavily.com
@@ -20,7 +21,7 @@
     maxResults: 8
 
 - id: web-fetch-firecrawl
-  name: './lib/plugins/providers/web-fetch-firecrawl/index.js'
+  name: '#plugin/web-fetch-firecrawl'
   config:
     apiKeyEnv: FIRECRAWL_API_KEY
     baseURL: https://api.firecrawl.dev/v2
@@ -31,7 +32,7 @@
     maxAgeMs: 0
 
 - id: crawl
-  name: './lib/core/crawl/index.js'
+  name: '#core/crawl'
   config:
     outputDir: data
     concurrency: 4

@@ -23,6 +23,10 @@ keeps its content and uses the first line as the title.
 URLs. `extractLinks()` resolves relative anchors against the page URL and
 deduplicates them.
 
+The crawl service and historical web count extraction share
+`verificationPageReason()` from `core/extract/verification`. It recognizes
+common verification titles and body markers in the first 2,000 characters.
+
 This module makes no network calls and has no Cordis dependency. It is
 deliberately rule-based; semantic event extraction and LLM-assisted parsing
 belong to a later layer.

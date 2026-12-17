@@ -14,7 +14,7 @@ import ToolsService, { defineTool } from '../lib/core/tools/index.js'
 const fakeAgent = { id: 'agent-1', sessionId: 'session-1' }
 
 test('the built entry point exposes a working CLI surface', async () => {
-  assert.equal(DEFAULT_CONFIG_PATH, 'cordis.yml')
+  assert.equal(DEFAULT_CONFIG_PATH, 'profiles/cordis.yml')
   assert.deepEqual(parseArgs(['--prompt', 'hello']), {
     configPath: DEFAULT_CONFIG_PATH,
     prompt: 'hello',

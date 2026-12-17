@@ -307,6 +307,9 @@ test('invalid fusion configuration fails at activation', () => {
     { searchCandidateLimit: 1.5 },
     { searchProvider: '  ' },
     { fetchProvider: '  ' },
+    { fetchProvider: 'one', fetchProviders: ['two'] },
+    { fetchProviders: ['one', 'one'] },
+    { fetchProviders: ['  '] },
   ]
   for (const config of cases) {
     assert.throws(
@@ -358,4 +361,88 @@ test('web_search renders shared provenance and partial failures', async () => {
   } finally {
     await ctx.fiber.dispose()
   }
+})
+
+test('batch excerpt references preserve dated changes and reset for each search', async (t) => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(ToolsService)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(WebRuntime, { searchProvider: 'fixture' })
+  await ctx.plugin(toolWeb, { searchDedupeSnippets: true, fetch: false })
+  const snippet = 'The audited closing total for the same account on May 1 was 37.'
+  ctx.web.registerSearchProvider(fakeSearch('fixture', ({ query }) => [
+    { url: 'https://example.org/a', snippet: query === 'later' ? snippet.replace('37', '39') : snippet },
+    { url: 'https://example.org/b', snippet },
+  ]))
+  const run = async (queries) => {
+    const [result] = await ctx.tools.execute([{ id: 'q', name: 'web_search', args: { queries } }], { agent: {} })
+    return result.content[0].text
+  }
+  const text = await run(['initial', 'repeat', 'later'])
+  assert.equal(text.split(snippet).length - 1, 2)
+  assert.equal(text.split('same excerpt as query 1').length - 1, 3)
+  assert.match(text, /was 39/)
+  assert.ok((await run(['initial'])).includes(snippet))
+})
+
+test('historical count guidance is scoped to the question and computes calendar boundaries', async (t) => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(ToolsService)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(WebRuntime, {})
+  await ctx.plugin(toolWeb, { fetch: false })
+  const prompt = question => ctx.systemPrompt.assemble({ question })
+  const leap = prompt('截止到 2024 年 2 月 29 日，共计多少人？')
+  assert.match(leap, /2024-02-29 .next day 2024-03-01/)
+  assert.match(leap, /Dated snapshots and complete records of intervening changes/)
+  assert.match(leap, /Missing coverage/)
+  assert.match(prompt('How many as of 2025-12-31?'), /next day 2026-01-01/)
+  assert.doesNotMatch(prompt('截至2025年2月29日总数是多少？'), /Requested calendar dates:/)
+  assert.doesNotMatch(prompt('How many books by this author?'), /records of intervening changes/)
+  assert.doesNotMatch(prompt('请查找此人的学历'), /records of intervening changes/)
+})
+
+test('identical search excerpts keep both date labels while sharing the URL and text', async (t) => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(ToolsService)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(WebRuntime, { searchProviders: ['first', 'second'] })
+  await ctx.plugin(toolWeb, { fetch: false })
+  const source = { url: 'https://example.org/a', snippet: 'Reported total 72' }
+  ctx.web.registerSearchProvider(fakeSearch('first', [{ ...source, dateLabel: 'Feb 1' }]))
+  ctx.web.registerSearchProvider(fakeSearch('second', [{ ...source, dateLabel: '2 days ago' }]))
+  const [result] = await ctx.tools.execute([{ id: 's', name: 'web_search', args: { queries: ['report'] } }], { agent: {} })
+  const text = result.content[0].text
+  assert.match(text, /first date label: Feb 1 .*second date label: 2 days ago/)
+  assert.equal(text.split(source.snippet).length, 2)
+  assert.equal(text.split(source.url).length, 2)
+})
+
+test('a deadline during a later query preserves dated evidence already retrieved', async (t) => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(ToolsService)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(WebRuntime, { searchProvider: 'fixture' })
+  await ctx.plugin(toolWeb, { fetch: false })
+  const controller = new AbortController()
+  const calls = []
+  ctx.web.registerSearchProvider(fakeSearch('fixture', ({ query }) => {
+    calls.push(query)
+    if (query === 'timeline') {
+      controller.abort()
+      controller.signal.throwIfAborted()
+    }
+    return [{ url: 'https://example.org/count', dateLabel: 'May 1', snippet: 'Closing count 37' }]
+  }))
+  const [result] = await ctx.tools.execute(
+    [{ id: 'q', name: 'web_search', args: { queries: ['snapshot', 'timeline', 'later'] } }],
+    { agent: {}, signal: controller.signal },
+  )
+  assert.deepEqual(calls, ['snapshot', 'timeline'])
+  assert.equal(result.isError, false)
+  assert.match(result.content[0].text, /fetchedAt .*Z.*example.org\/count.*date label: May 1.*Closing count 37.*incomplete: cancelled/s)
 })

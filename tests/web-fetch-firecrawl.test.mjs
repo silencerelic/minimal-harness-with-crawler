@@ -185,6 +185,32 @@ test('Firecrawl transport, HTTP, and JSON failures carry stable codes', async ()
   }
 })
 
+test('the Firecrawl request deadline covers a slow response body', async (t) => {
+  let sentHeaders = false
+  const local = await startServer((request, response) => {
+    request.resume()
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.write('{"success":true,')
+    sentHeaders = true
+    const finish = setTimeout(() => response.end('"data":{"html":"<p>done</p>"}}'), 2_000)
+    response.on('close', () => clearTimeout(finish))
+  })
+  const ctx = new Context()
+  t.after(async () => {
+    await ctx.fiber.dispose()
+    await local.close()
+  })
+
+  await ctx.plugin(WebRuntime, { fetchProvider: 'firecrawl' })
+  await ctx.plugin(webFetchFirecrawl, { baseURL: local.base, timeoutMs: 1_000, requestTimeoutMs: 1_000 })
+  await assert.rejects(
+    ctx.web.fetch({ url: 'https://example.com/' }),
+    (error) => error.code === 'WEB_FETCH_FAILED' &&
+      /Failed to read Firecrawl response/.test(error.message) && error.cause?.name === 'TimeoutError',
+  )
+  assert.equal(sentHeaders, true)
+})
+
 test('keyless activation works and invalid config fails at activation', async () => {
   const provider = new FirecrawlFetchProvider({
     baseURL: 'https://api.firecrawl.dev/v2',
@@ -199,6 +225,10 @@ test('keyless activation works and invalid config fails at activation', async ()
   assert.throws(
     () => webFetchFirecrawl.apply(new Context(), { timeoutMs: 999 }),
     (error) => error.code === 'WEB_FETCH_INVALID_CONFIG',
+  )
+  assert.throws(
+    () => webFetchFirecrawl.apply(new Context(), { timeoutMs: 5_000, requestTimeoutMs: 4_999 }),
+    (error) => error.code === 'WEB_FETCH_INVALID_CONFIG' && /requestTimeoutMs/.test(error.message),
   )
   assert.throws(
     () => webFetchFirecrawl.apply(new Context(), { apiKeyEnv: '  ' }),
@@ -224,4 +254,15 @@ test('keyless activation works and invalid config fails at activation', async ()
   } finally {
     await ctx.fiber.dispose()
   }
+})
+
+test('Firecrawl keeps publication metadata when main-content HTML omits the head', () => {
+  const map = metadata => mapScrapeResponse({
+    success: true, data: { html: '<main>Report</main>', metadata },
+  }, 'https://example.org/report', 500)
+  assert.equal(map({ 'article:published_time': '2026-01-01T12:30:00+08:00' }).publishedAt, '2026-01-01T12:30:00+08:00')
+  const capture = map({ dateModified: '2024-01-02', 'memento-datetime': '2024-01-03' })
+  assert.equal(capture.updatedAt, '2024-01-02')
+  assert.equal(capture.archivedAt, '2024-01-03')
+  assert.equal(map({ publishedTime: 123, modifiedTime: '2026-02-01' }).publishedAt, undefined)
 })

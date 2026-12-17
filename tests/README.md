@@ -25,8 +25,9 @@ Coverage:
   provider returns a source, and the model answers from the tool result.
 - `plugin-protocol.test.mjs` — services default-export `Service` subclasses;
   tool/provider modules export `name` / `inject` / `Config` / `apply`;
-  `cordis.yml`, `cordis.fusion.yml`, and the `cordis.crawl*.yml` profiles list
-  each plugin exactly once and every row resolves.
+  `profiles/cordis.yml`, `profiles/cordis.fusion.yml`, and the `cordis.crawl*.yml` profiles list
+  each plugin exactly once, use package-independent `imports` logical names
+  instead of relative paths or the package name, and every row resolves.
 - `extract.test.mjs` — rule-based title/meta/text extraction, article/main and
   marked-content selection, chrome and link-density pruning, entity decoding, inline-tag
   handling, malformed markup, link resolution, and URL canonicalization.
@@ -37,8 +38,18 @@ Coverage:
   qualification, off-site redirects, and the `crawl_topic` tool summary.
 - `crawl-view.test.mjs` — the Chinese JSONL viewer renders document counts,
   titles, source metadata, fetch/search failure records, and stable labels.
-- `mount.test.mjs` — the full plugin tree activates all nine service keys,
-  registers the four tools and their prompt sections, reads real bytes through
+- `image-input.test.mjs` — `--image` signature/size validation, one-shot arg
+  rules, dropped/quoted/file-URL path extraction, user-only image history
+  parsing, transcript placeholders, adapter capability rejection, and the
+  OpenAI-compatible `image_url` wire shape.
+- `bench.test.mjs` — fixed arguments, authenticated proxy and temporary CA,
+  image/text attachments, non-streaming model responses, file outputs, trace
+  timestamps, source-specific counts and date labels, cutoff guidance during finalization,
+  redaction and invalid response handling. It uses local mock
+  servers and `openssl` to generate a temporary TLS test certificate.
+- `timeline.test.mjs` covers dated observations, gaps, event identity and bidirectional calculations.
+- `mount.test.mjs` — the full plugin tree activates all ten service keys,
+  registers the six tools and configured prompt sections, reads real bytes through
   `ctx.fs`, rejects malformed web requests, and unwinds every key on dispose.
 - `session.test.mjs` — sequence numbers, append events, projection of identified
   user/assistant/tool messages with stable ids and sources, and missing-session
@@ -52,6 +63,16 @@ Coverage:
 - `provider-command.test.mjs` — `/provider` listing, single and comma-separated
   fused search switching, fetch switching, duplicate/unavailable-provider
   rejection, and stable usage errors.
+- `llm-gateway.test.mjs` — model HTTP retry limits, status selection and
+  cancellation during backoff. The Bench suite checks that a 503 after
+  file creation never causes duplicate writes.
+- `web-decision.test.mjs` — count attribution, isolation by subject and source,
+  URL deduplication, dated conflicts, and isolation between turns and sessions.
+- `web-research.test.mjs` — usable page detection, turn-local reuse, document
+  and image replay, field and interval inspection, and source coverage.
+- `web-evidence.test.mjs` — historical count extraction, calendar matches,
+  undated candidates, header counts, pagination, invalid captures, bounded
+  output and isolation from unrelated turns.
 - `web-fusion.test.mjs` — RRF and merge ordering, canonical URL dedupe, metadata
   and `foundBy` provenance, final truncation, partial backend failure, aggregate
   errors, per-backend timeout, caller cancellation, concurrency bounds, config
@@ -64,12 +85,12 @@ Coverage:
   (`search_depth`, `max_results`, Bearer token), ranked-result mapping and
   dedupe, seam truncation, empty payloads, HTTP/parse/transport failures, and
   credential/config validation.
+- `web-search-serper.test.mjs` — Serper preset mounting, request headers and
+  result limits, ranked organic results, canonical URL deduplication,
+  cancellation, error codes, and provider disposal.
 - `web-fetch-firecrawl.test.mjs` — Firecrawl `/scrape` request shaping,
   HTML/markdown mapping, target page status codes, keyless access, transport
   and parse failures, and config validation.
-- `llm-seed.test.mjs` — Seed (Doubao) request shaping, `stream_options`
-  usage requests, reasoning/text/tool-call SSE mapping, route attribution,
-  missing credential/model failures, and reversible registration.
 - `fs.test.mjs` — byte-window reads, stable errno codes for missing paths and
   directories, line-numbered `read` output, tool error results, and prompt
   section registration.
@@ -100,9 +121,8 @@ Coverage:
 - `chat-trace.test.mjs` — the trace viewer keeps tool calls in turn order and
   includes `web_search` arguments/results before `web_fetch`, with per-turn
   selection.
-- `presets.test.mjs` — the additive preset registry lists defaults, Seed, and
-  fusion profiles; rejects invalid ids; mounts `chat.seed` as the sole LLM
-  adapter with the standard four tools; and mounts `chat.fusion` with both
+- `presets.test.mjs` — the additive preset registry lists the default, fusion,
+  and crawl profiles; rejects invalid ids; and mounts `chat.fusion` with both
   search backends selected.
 - `history.test.mjs` — conversation JSONL round-trips, title/message summaries,
   per-session files, suspended writes during replay, and stable
@@ -110,8 +130,9 @@ Coverage:
 - `tui.test.mjs` — raw-mode keypresses drive a real turn against a mock SSE
   server, the alternate screen is entered and restored, arrow keys scroll the
   chat transcript, `/history` opens a saved conversation without duplicating
-  its file, and Ctrl+C during an active turn cancels it while keeping the
-  prompt alive.
+  its file, Ctrl+C during an active turn cancels it while keeping the prompt
+  alive, and a dropped image path becomes a preview chip then travels as an
+  `image_url` part with the next prompt.
 
 The demo assertions inside `agent-loop.test.mjs` print a tool result and final
 answer to stdout. The full test output is captured in

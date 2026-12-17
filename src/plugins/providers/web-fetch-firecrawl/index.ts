@@ -49,6 +49,8 @@ export interface Config {
   baseURL?: string
   /** Firecrawl scrape timeout in milliseconds. */
   timeoutMs?: number
+  /** Local deadline for receiving the complete response, in milliseconds. */
+  requestTimeoutMs?: number
   /** Maximum decoded body length in characters. */
   maxBodyChars?: number
   /** Let Firecrawl strip headers, navs, and footers before returning HTML. */
@@ -64,6 +66,7 @@ export const Config: z<Config> = z.object({
   apiKeyEnv: z.string().default(DEFAULT_API_KEY_ENV),
   baseURL: z.string().default(DEFAULT_BASE_URL),
   timeoutMs: z.number().default(DEFAULT_TIMEOUT_MS),
+  requestTimeoutMs: z.number(),
   maxBodyChars: z.number().default(DEFAULT_MAX_BODY_CHARS),
   onlyMainContent: z.boolean().default(false),
   waitForMs: z.number().default(DEFAULT_WAIT_FOR_MS),
@@ -108,6 +111,7 @@ function resolveOptions(config: Config): FirecrawlFetchOptions {
   }
 
   const timeoutMs = integer('timeoutMs', config.timeoutMs ?? DEFAULT_TIMEOUT_MS, 1_000, 300_000)
+  const requestTimeoutMs = integer('requestTimeoutMs', config.requestTimeoutMs ?? timeoutMs + 5_000, timeoutMs, 305_000)
   const maxBodyChars = integer('maxBodyChars', config.maxBodyChars ?? DEFAULT_MAX_BODY_CHARS, 1, 5_000_000)
   const waitForMs = integer('waitForMs', config.waitForMs ?? DEFAULT_WAIT_FOR_MS, 0, 60_000)
   const maxAgeMs = integer('maxAgeMs', config.maxAgeMs ?? DEFAULT_MAX_AGE_MS, 0, 2_592_000_000)
@@ -120,6 +124,7 @@ function resolveOptions(config: Config): FirecrawlFetchOptions {
     ...(apiKey === undefined ? {} : { apiKey }),
     baseURL,
     timeoutMs,
+    requestTimeoutMs,
     maxBodyChars,
     onlyMainContent,
     waitForMs,

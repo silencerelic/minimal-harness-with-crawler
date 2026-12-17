@@ -13,6 +13,7 @@ import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { HarnessError } from '../error/index.ts'
 import { extractPage } from '../extract/index.ts'
+import { inspectFetch } from '../extract/quality.ts'
 import { mapLimit } from '../util/concurrency.ts'
 import { canonicalizeUrl } from '../util/url.ts'
 import type { WebSearchBackendOutcome, WebSearchSource } from '../web/index.ts'
@@ -39,6 +40,7 @@ export type {
   CrawlSearchFailureSummary,
   CrawlSourceRef,
 } from './types.ts'
+export { verificationPageReason } from '../extract/verification.ts'
 export { JsonlWriter } from './jsonl.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -380,9 +382,9 @@ export class CrawlService extends Service {
         maxTextChars: this.config.maxTextChars,
       })
 
-      const verification = verificationPageReason(extracted.title, extracted.text)
-      if (verification !== undefined) {
-        return { ok: false, record: failureRecord(taskId, topic, item, verification) }
+      const quality = inspectFetch(page)
+      if (quality.status === 'verification' || quality.status === 'login_required') {
+        return { ok: false, record: failureRecord(taskId, topic, item, quality.detail ?? quality.status) }
       }
       const textLength = extracted.text.trim().length
       if (textLength < this.config.minTextChars) {
@@ -397,6 +399,7 @@ export class CrawlService extends Service {
         }
       }
 
+      const publishedAt = extracted.publishedAt ?? page.publishedAt
       const record: CrawlDocumentRecord = {
         type: 'document',
         taskId,
@@ -414,11 +417,12 @@ export class CrawlService extends Service {
         title: extracted.title,
         text: extracted.text,
         links: extracted.links.slice(0, this.config.maxLinksPerPage),
+        ...(page.fetchedBy === undefined ? {} : { fetchedBy: page.fetchedBy }),
         ...(item.discoveredBy.length === 0 ? {} : { discoveredBy: item.discoveredBy }),
         ...(extracted.canonicalUrl === undefined ? {} : { canonicalUrl: extracted.canonicalUrl }),
         ...(extracted.siteName === undefined ? {} : { siteName: extracted.siteName }),
         ...(extracted.author === undefined ? {} : { author: extracted.author }),
-        ...(extracted.publishedAt === undefined ? {} : { publishedAt: extracted.publishedAt }),
+        ...(publishedAt === undefined ? {} : { publishedAt }),
         ...(extracted.description === undefined ? {} : { description: extracted.description }),
       }
       return { ok: true, record }
@@ -608,39 +612,6 @@ function describeBackendFailure(backend: WebSearchBackendOutcome): string {
   const code = backend.errorCode === undefined ? '' : `${backend.errorCode}: `
   const detail = backend.error === undefined ? 'search backend failed' : backend.error
   return `${code}${detail}`
-}
-
-/** Titles that identify a bot-check or login interstitial instead of content. */
-const VERIFICATION_TITLE =
-  /^(?:验证码|安全验证|人机验证|安全限制|just a moment\.{0,3}|attention required!?|access denied|forbidden)$/i
-
-/** Body fragments that only appear on bot-check or verification interstitials. */
-const VERIFICATION_TEXT_MARKERS = [
-  '完成验证后即可继续访问',
-  '拖动下方滑块完成拼图',
-  'please complete the security check',
-  'verify you are human',
-  'enable javascript and cookies to continue',
-  'unusual traffic from your computer network',
-] as const
-
-/**
- * Detect a bot-check, captcha, or login interstitial.
- * @param title - extracted page title.
- * @param text - extracted body text.
- * @returns a human-readable reason, or undefined for normal content.
- */
-export function verificationPageReason(title: string, text: string): string | undefined {
-  const normalizedTitle = title.trim()
-  if (VERIFICATION_TITLE.test(normalizedTitle)) {
-    return `Verification page: "${normalizedTitle}"`
-  }
-  const head = text.slice(0, 2_000).toLowerCase()
-  const marker = VERIFICATION_TEXT_MARKERS.find((candidate) => head.includes(candidate))
-  if (marker !== undefined) {
-    return `Verification page marker: "${marker}"`
-  }
-  return undefined
 }
 
 function sameSite(left: string, right: string): boolean {

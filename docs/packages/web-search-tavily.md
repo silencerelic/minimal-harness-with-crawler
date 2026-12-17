@@ -20,5 +20,5 @@ the same stable codes as the other search providers.
 Keyless Tavily access is not used: the provider requires a key so a missing
 credential fails loud instead of silently dropping to a shared rate limit.
 
-`cordis.yml` selects this provider for the default chat profile, and
-`cordis.crawl.tavily.yml` combines it with the Firecrawl fetch provider.
+`profiles/cordis.yml` selects this provider for the default chat profile, and
+`profiles/cordis.crawl.tavily.yml` combines it with the Firecrawl fetch provider.

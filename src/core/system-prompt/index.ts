@@ -90,7 +90,11 @@ export class SystemPrompt extends Service {
     const parts: string[] = []
     if (this.persona.trim().length > 0) parts.push(this.persona)
 
-    const promptContext: PromptContext = context.cwd === undefined ? {} : { cwd: context.cwd }
+    const promptContext: PromptContext = {
+      ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
+      ...(context.cwd === undefined ? {} : { cwd: context.cwd }),
+      ...(context.question === undefined ? {} : { question: context.question }),
+    }
     const ordered = [...this.sections.values()].sort(
       (left, right) => left.order - right.order || left.name.localeCompare(right.name),
     )

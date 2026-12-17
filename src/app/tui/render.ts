@@ -52,7 +52,10 @@ export function renderFrame(state: TuiState, options: RenderOptions): string {
   const color = options.color ?? true
   const hardwareCursor = options.hardwareCursor === true
   const headerHeight = 3
-  const footerHeight = 5
+  const attachmentLines = state.mode === 'chat' && state.attachments.length > 0
+    ? renderAttachments(state, width, color)
+    : []
+  const footerHeight = 5 + attachmentLines.length
   const transcriptHeight = Math.max(1, height - headerHeight - footerHeight)
   const entries = state.entries.length === 0
     ? [dim('  输入消息开始对话，/help 查看命令', color)]
@@ -76,6 +79,7 @@ export function renderFrame(state: TuiState, options: RenderOptions): string {
     lines.push(visible[index] ?? '')
   }
 
+  lines.push(...attachmentLines)
   lines.push(...renderInput(state, width, color, hardwareCursor))
   lines.push(renderFooterHint(state, width, color))
   lines.push(renderStatus(state, width, color))
@@ -253,8 +257,20 @@ function renderStatus(state: TuiState, width: number, color: boolean): string {
 /** Footer hint between the input and status bar. */
 function renderFooterHint(state: TuiState, width: number, color: boolean): string {
   const pending = state.status === 'idle' ? '待处理 0' : '待处理 1'
-  const left = dim('Enter 发送 · Esc 取消 · ↑↓ 滚动 · PgUp/PgDn 翻页', color)
+  const left = state.attachments.length > 0
+    ? dim('Enter 发送 · Backspace 移除最后一张 · Esc 清空', color)
+    : dim('Enter 发送 · Esc 取消 · ↑↓ 滚动 · PgUp/PgDn 翻页', color)
   return splitLineAnsi(left, dim(pending, color), width)
+}
+
+/** Attachment chips shown between the transcript and the input box. */
+function renderAttachments(state: TuiState, width: number, color: boolean): string[] {
+  const chips = state.attachments.map((image, index) => {
+    const name = image.name ?? image.mediaType
+    return `${paint(`▣ ${index + 1}`, C.cyan, color)} ${paint(name, C.text, color)}`
+  })
+  const hint = dim('  Backspace 移除最后一张', color)
+  return [truncateAnsi(` ${chips.join(dim('   ', color))}${hint}`, width)]
 }
 
 /** History picker list, windowed around the current selection. */
@@ -476,27 +492,375 @@ function renderUserBubble(text: string, width: number, color: boolean): string[]
   return lines.map((line) => ' '.repeat(leftPad) + line)
 }
 
-/** Assistant text with a compact marker. */
-function renderAssistant(text: string, width: number, color: boolean): string[] {
-  const wrapped = wrapText(text, Math.max(10, width - 4))
-  return wrapped.map((line, index) => index === 0
-    ? `  ${paint('● ', C.cyan, color)}${paint(line, C.text, color)}`
-    : `    ${paint(line, C.text, color)}`)
+/** One styled run inside an assistant line. */
+interface Segment {
+  readonly text: string
+  readonly style: 'text' | 'bold' | 'code' | 'dim'
 }
 
-/** Rounded tool card with a status marker and a short summary. */
+/** Maximum width of an assistant card. */
+const ASSISTANT_CARD_MAX = 100
+/** Maximum width of a tool card. */
+const TOOL_CARD_MAX = 96
+/** Result lines shown in a generic tool card before folding. */
+const GENERIC_TOOL_LINES = 6
+
+/** Framed assistant reply with light Markdown formatting. */
+function renderAssistant(text: string, width: number, color: boolean): string[] {
+  const cardWidth = Math.max(24, Math.min(width - 2, ASSISTANT_CARD_MAX))
+  const inner = Math.max(4, cardWidth - 4)
+  const body = formatAssistantBody(text, inner, color)
+  const fill = Math.max(0, cardWidth - displayWidth('╭─ ● 助手 ') - 1)
+  const top = paint('╭─ ', C.border, color)
+    + paint('● ', C.cyan, color)
+    + paint('助手 ', C.muted, color)
+    + paint(`${'─'.repeat(fill)}╮`, C.border, color)
+  const bottom = paint(`╰${'─'.repeat(cardWidth - 2)}╯`, C.border, color)
+  const rows = (body.length > 0 ? body : ['']).map((line) =>
+    paint('│', C.border, color) + ' '
+    + line + ' '.repeat(Math.max(0, inner - displayWidth(line))) + ' '
+    + paint('│', C.border, color))
+  return [top, ...rows, bottom].map((line) => `  ${line}`)
+}
+
+/**
+ * Format assistant Markdown into styled lines that fit `width`.
+ * Supports headings, lists, quotes, fenced code, tables, bold, and inline code.
+ */
+function formatAssistantBody(text: string, width: number, color: boolean): string[] {
+  const limit = Math.max(4, Math.floor(width))
+  const out: string[] = []
+  let fence: string | undefined
+
+  for (const rawLine of sanitizeText(text).split('\n')) {
+    const line = rawLine.replace(/[ \t]+$/, '')
+    const fenceMarker = /^\s*```\s*(.*)$/.exec(line)
+    if (fenceMarker !== null) {
+      if (fence === undefined) {
+        fence = fenceMarker[1]!.trim()
+        out.push(paint(`╌ ${fence.length > 0 ? fence : 'code'}`, C.faint, color))
+      } else {
+        fence = undefined
+      }
+      continue
+    }
+    if (fence !== undefined) {
+      for (const wrapped of wrapText(line, Math.max(4, limit - 2))) {
+        out.push(wrapped.length > 0 ? paint(`  ${wrapped}`, C.muted, color) : '')
+      }
+      continue
+    }
+    if (line.trim().length === 0) {
+      if (out.length > 0 && out.at(-1) !== '') out.push('')
+      continue
+    }
+
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+    if (heading !== null) {
+      const marker = heading[1]!.length <= 2 ? '▌ ' : ''
+      const segments = parseInline(heading[2]!).map((segment) =>
+        segment.style === 'text' ? { text: segment.text, style: 'bold' as const } : segment)
+      wrapSegments(segments, Math.max(4, limit - displayWidth(marker))).forEach((segmentsLine, index) => {
+        const lead = index === 0 ? paint(marker, C.cyan, color) : ' '.repeat(displayWidth(marker))
+        out.push(lead + renderSegments(segmentsLine, color))
+      })
+      continue
+    }
+
+    if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      out.push(paint('─'.repeat(limit), C.border, color))
+      continue
+    }
+
+    const unordered = /^(\s*)[-*+]\s+(.*)$/.exec(line)
+    const ordered = /^(\s*)(\d{1,3})[.)]\s+(.*)$/.exec(line)
+    if (unordered !== null || ordered !== null) {
+      const indent = Math.min(6, (unordered ?? ordered)![1]!.length)
+      const marker = unordered !== null ? '• ' : `${ordered![2]}. `
+      const content = unordered !== null ? unordered[2]! : ordered![3]!
+      const prefixWidth = indent + displayWidth(marker)
+      const wrapped = wrapSegments(parseInline(content), Math.max(4, limit - prefixWidth))
+      wrapped.forEach((segmentsLine, index) => {
+        const lead = index === 0
+          ? ' '.repeat(indent) + paint(marker, C.cyan, color)
+          : ' '.repeat(prefixWidth)
+        out.push(lead + renderSegments(segmentsLine, color))
+      })
+      continue
+    }
+
+    const quote = /^\s*>\s?(.*)$/.exec(line)
+    if (quote !== null) {
+      for (const segmentsLine of wrapSegments(parseInline(quote[1]!), Math.max(4, limit - 2))) {
+        const toned = segmentsLine.map((segment) =>
+          segment.style === 'text' ? { text: segment.text, style: 'dim' as const } : segment)
+        out.push(dim('▏ ', color) + renderSegments(toned, color))
+      }
+      continue
+    }
+
+    const table = /^\s*\|(.+)\|\s*$/.exec(line)
+    if (table !== null) {
+      const cells = table[1]!.split('|').map((cell) => cell.trim())
+      if (cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell))) {
+        out.push(paint('─'.repeat(limit), C.border, color))
+        continue
+      }
+      const joined = cells.filter((cell) => cell.length > 0).join(' │ ')
+      for (const segmentsLine of wrapSegments(parseInline(joined), limit)) {
+        const toned = segmentsLine.map((segment) =>
+          segment.style === 'text' ? { text: segment.text, style: 'dim' as const } : segment)
+        out.push(renderSegments(toned, color))
+      }
+      continue
+    }
+
+    for (const segmentsLine of wrapSegments(parseInline(line), limit)) {
+      out.push(renderSegments(segmentsLine, color))
+    }
+  }
+
+  while (out.length > 0 && out.at(-1) === '') out.pop()
+  return out
+}
+
+/** Split one line into text, bold, and inline-code runs. */
+function parseInline(text: string): Segment[] {
+  const segments: Segment[] = []
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g
+  let last = 0
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) segments.push({ text: text.slice(last, match.index), style: 'text' })
+    const token = match[0]
+    if (token.startsWith('**')) {
+      segments.push({ text: token.slice(2, -2), style: 'bold' })
+    } else {
+      segments.push({ text: token.slice(1, -1), style: 'code' })
+    }
+    last = pattern.lastIndex
+  }
+  if (last < text.length) segments.push({ text: text.slice(last), style: 'text' })
+  return segments
+}
+
+/** Wrap styled runs at a display width, trimming wrapped edges. */
+function wrapSegments(segments: readonly Segment[], width: number): Segment[][] {
+  const limit = Math.max(1, Math.floor(width))
+  const lines: Segment[][] = [[]]
+  let used = 0
+  for (const segment of segments) {
+    for (const char of segment.text) {
+      const text = char === '\t' ? '    ' : char
+      for (const piece of text) {
+        const pieceWidth = charWidth(piece)
+        if (used + pieceWidth > limit && used > 0) {
+          lines.push([])
+          used = 0
+        }
+        appendSegment(lines[lines.length - 1]!, piece, segment.style)
+        used += pieceWidth
+      }
+    }
+  }
+  return lines.map((line, index) => trimSegments(line, index > 0, true))
+}
+
+/** Append one run, merging it with an adjacent run of the same style. */
+function appendSegment(line: Segment[], text: string, style: Segment['style']): void {
+  const last = line.at(-1)
+  if (last !== undefined && last.style === style) {
+    line[line.length - 1] = { text: last.text + text, style }
+  } else {
+    line.push({ text, style })
+  }
+}
+
+/** Trim leading and/or trailing spaces from a styled line. */
+function trimSegments(segments: readonly Segment[], trimStart: boolean, trimEnd: boolean): Segment[] {
+  const chars: { readonly text: string; readonly style: Segment['style'] }[] = []
+  for (const segment of segments) {
+    for (const ch of segment.text) chars.push({ text: ch, style: segment.style })
+  }
+  let start = 0
+  let end = chars.length
+  while (trimStart && start < end && chars[start]!.text === ' ') start++
+  while (trimEnd && end > start && chars[end - 1]!.text === ' ') end--
+  const out: Segment[] = []
+  for (let index = start; index < end; index++) {
+    appendSegment(out, chars[index]!.text, chars[index]!.style)
+  }
+  return out
+}
+
+/** Render styled runs with ANSI colors. */
+function renderSegments(segments: readonly Segment[], color: boolean): string {
+  return segments.map((segment) => {
+    switch (segment.style) {
+      case 'bold': return color ? `${ESC}1m${paint(segment.text, C.text, color)}${RESET}` : segment.text
+      case 'code': return paint(segment.text, C.cyan, color)
+      case 'dim': return dim(segment.text, color)
+      case 'text': return paint(segment.text, C.text, color)
+      default: {
+        const never: never = segment.style
+        return never
+      }
+    }
+  }).join('')
+}
+
+/** Rounded tool card: structured for crawl_topic, generic otherwise. */
 function renderTool(entry: Extract<TuiEntry, { kind: 'tool' }>, width: number, color: boolean): string[] {
+  if (entry.name === 'crawl_topic' && entry.status !== 'running') {
+    const crawl = parseCrawlResult(sanitizeText(entry.body))
+    if (crawl !== undefined) return renderCrawlCard(entry, crawl, width, color)
+  }
+  return renderGenericTool(entry, width, color)
+}
+
+/** Parsed `crawl_topic` result. */
+interface CrawlCardData {
+  readonly topic: string
+  readonly pages: number
+  readonly queries: string
+  readonly failures: number
+  readonly dataset: string
+  readonly sources: readonly { readonly title: string; readonly url: string }[]
+}
+
+/** Parse the model-facing crawl summary into aligned card fields. */
+function parseCrawlResult(text: string): CrawlCardData | undefined {
+  const lines = text.split('\n')
+  const head = lines[0] === undefined
+    ? null
+    : /^Crawled (\d+) page\(s\) for "(.*)"\.$/.exec(lines[0])
+  if (head === null) return undefined
+
+  const sources: { title: string; url: string }[] = []
+  let dataset = ''
+  let queries = ''
+  let failures = 0
+  let readingSources = false
+
+  for (const line of lines.slice(1)) {
+    if (line === 'Sources:') {
+      readingSources = true
+      continue
+    }
+    if (readingSources) {
+      const item = /^\d+\. (.*)$/.exec(line)
+      if (item !== null) {
+        sources.push({ title: item[1]!, url: '' })
+        continue
+      }
+      const url = /^\s{3}(\S.*)$/.exec(line)
+      const last = sources.at(-1)
+      if (url !== null && last !== undefined) {
+        sources[sources.length - 1] = { title: last.title, url: url[1]! }
+      }
+      continue
+    }
+    if (line.startsWith('Dataset: ')) {
+      dataset = line.slice('Dataset: '.length)
+      continue
+    }
+    if (line.startsWith('Queries: ')) {
+      queries = line.slice('Queries: '.length)
+      continue
+    }
+    if (line.startsWith('Failures: ')) {
+      const value = Number(line.slice('Failures: '.length))
+      if (Number.isInteger(value)) failures = value
+    }
+  }
+
+  return { topic: head[2]!, pages: Number(head[1]), queries, failures, dataset, sources }
+}
+
+/** Crawl result card with aligned fields and a numbered source list. */
+function renderCrawlCard(
+  entry: Extract<TuiEntry, { kind: 'tool' }>,
+  data: CrawlCardData,
+  width: number,
+  color: boolean,
+): string[] {
+  const cardWidth = Math.max(24, Math.min(width - 2, TOOL_CARD_MAX))
+  const inner = Math.max(4, cardWidth - 4)
+  const tone = entry.status === 'error' ? C.red : C.green
+  const marker = entry.status === 'error' ? '×' : '●'
+  const topic = truncateToWidth(
+    data.topic,
+    Math.max(4, cardWidth - displayWidth(`╭─ ${marker} crawl_topic · `) - 3),
+  )
+  const fill = Math.max(0, cardWidth - displayWidth(`╭─ ${marker} crawl_topic · ${topic} `) - 1)
+  const top = paint(`╭─ ${marker} `, tone, color)
+    + paint('crawl_topic', C.text, color)
+    + paint(` · ${topic} `, C.muted, color)
+    + paint(`${'─'.repeat(fill)}╮`, tone, color)
+  const bottom = paint(`╰${'─'.repeat(cardWidth - 2)}╯`, tone, color)
+
+  const rows: string[] = []
+  const fields: { readonly label: string; readonly value: string; readonly rgb: readonly [number, number, number] }[] = [
+    { label: '页面', value: `${data.pages} 页`, rgb: C.text },
+  ]
+  if (data.queries.length > 0) fields.push({ label: '查询', value: data.queries, rgb: C.muted })
+  if (data.failures > 0) fields.push({ label: '失败', value: `${data.failures}`, rgb: C.amber })
+  if (data.dataset.length > 0) fields.push({ label: '数据集', value: data.dataset, rgb: C.cyan })
+
+  const labelWidth = Math.max(...fields.map((field) => displayWidth(field.label)))
+  for (const field of fields) {
+    const label = paint(padToWidth(field.label, labelWidth), C.muted, color)
+    const valueWidth = Math.max(4, inner - labelWidth - 2)
+    wrapText(field.value, valueWidth).forEach((part, index) => {
+      rows.push(index === 0
+        ? `${label}  ${paint(part, field.rgb, color)}`
+        : `${' '.repeat(labelWidth + 2)}${paint(part, field.rgb, color)}`)
+    })
+  }
+
+  if (data.sources.length > 0) {
+    rows.push('')
+    rows.push(paint(`来源 · ${data.sources.length}`, C.muted, color))
+    data.sources.forEach((source, index) => {
+      const prefix = `${index + 1}. `
+      const indent = ' '.repeat(displayWidth(prefix))
+      const textWidth = Math.max(4, inner - displayWidth(prefix))
+      wrapText(source.title, textWidth).forEach((part, lineIndex) => {
+        rows.push(lineIndex === 0
+          ? paint(prefix, C.cyan, color) + paint(part, C.text, color)
+          : indent + paint(part, C.text, color))
+      })
+      if (source.url.length > 0) {
+        for (const part of wrapText(source.url, textWidth)) {
+          rows.push(indent + paint(part, C.faint, color))
+        }
+      }
+    })
+  }
+
+  return [
+    top,
+    ...rows.map((row) => `${paint('│', tone, color)} ${padToWidth(row, inner)} ${paint('│', tone, color)}`),
+    bottom,
+  ].map((line) => `  ${line}`)
+}
+
+/** Rounded tool card with a status marker and a short result excerpt. */
+function renderGenericTool(entry: Extract<TuiEntry, { kind: 'tool' }>, width: number, color: boolean): string[] {
   const marker = entry.status === 'running' ? '◌' : entry.status === 'ok' ? '●' : '×'
   const tone = entry.status === 'running' ? C.amber : entry.status === 'ok' ? C.green : C.red
-  const cardWidth = Math.max(20, Math.min(width - 2, 78))
-  const summary = entry.summary
-  const wrapped = wrapText(summary.length > 0 ? summary : '等待结果…', Math.max(8, cardWidth - 4))
+  const cardWidth = Math.max(20, Math.min(width - 2, TOOL_CARD_MAX))
+  const inner = cardWidth - 4
+  const source = entry.status === 'running' || entry.body.length === 0 ? entry.summary : entry.body
+  const wrapped = wrapText(source.length > 0 ? source : '等待结果…', Math.max(8, inner))
+  const shown = wrapped.slice(0, GENERIC_TOOL_LINES)
+  if (wrapped.length > shown.length) shown.push(dim('…', color))
   const headerText = entry.detail.length > 0 ? `${entry.name}  ${entry.detail}` : entry.name
-  const header = truncateToWidth(headerText, cardWidth - 6)
+  const header = truncateToWidth(headerText, Math.max(4, cardWidth - 6))
   const fill = Math.max(0, cardWidth - displayWidth(header) - 7)
   const top = withBg(paint(`╭─ ${marker} ${header} ${'─'.repeat(fill)}╮`, tone, color), C.panelBg, cardWidth, color)
-  const body = wrapped.slice(0, 3).map((line) => {
-    const text = padToWidth(paint(line, C.muted, color), cardWidth - 4)
+  const body = shown.map((line) => {
+    const text = padToWidth(paint(line, C.muted, color), inner)
     return withBg(`${paint('│', tone, color)} ${text} ${paint('│', tone, color)}`, C.panelBg, cardWidth, color)
   })
   const bottom = withBg(paint(`╰${'─'.repeat(cardWidth - 2)}╯`, tone, color), C.panelBg, cardWidth, color)

@@ -9,12 +9,17 @@ import type { ContentBlock } from '../core/llm/index.ts'
 import type { SessionEvent } from '../core/session/index.ts'
 import { HarnessError } from '../core/error/index.ts'
 
-/** Join the text blocks of one message for terminal display. */
+/** Join the text and image placeholders of one message for terminal display. */
 function textOf(content: readonly ContentBlock[]): string {
-  return content
-    .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
-    .map((block) => block.text)
-    .join('')
+  let text = ''
+  for (const block of content) {
+    if (block.type === 'text') {
+      text += block.text
+    } else if (block.type === 'image') {
+      text += `${text.length > 0 ? ' ' : ''}[图片: ${block.name ?? block.mediaType}]`
+    }
+  }
+  return text
 }
 
 /**
@@ -43,7 +48,9 @@ export function renderSessionEvent(event: SessionEvent): readonly string[] {
       return event.message.content.map((block) => {
         const text = block.type === 'text' || block.type === 'reasoning'
           ? block.text
-          : block.arguments
+          : block.type === 'tool-call'
+            ? block.arguments
+            : `[图片: ${block.name ?? block.mediaType}]`
         return `[tool result${event.message.isError === true ? ' error' : ''}] ${text}`
       })
     }

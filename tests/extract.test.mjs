@@ -12,6 +12,56 @@ import {
   htmlToText,
 } from '../lib/core/extract/index.js'
 
+test('timeline extraction retains date headings, offsets and same-time entries in source order', () => {
+  const input = {
+    url: 'https://example.com/archive',
+    body: {
+      kind: 'html',
+      content: '<head><meta property="article:published_time" content="2026-03-05"></head>' +
+        '<main><h2>March 1</h2><article><header><time datetime="2026-03-01T23:30-05:00">11:30 PM</time></header>Alpha</article>' +
+        '<h2>March 2</h2><article><time datetime="2026-03-02T04:30Z">04:30</time> Beta</article>' +
+        '<article><time datetime="2026-03-02T04:30Z">04:30</time> Gamma</article></main>' +
+        '<aside><article>Other stories</article></aside>',
+    },
+  }
+  const page = extractPage({ ...input, preserveTimeline: true })
+  assert.equal(page.publishedAt, '2026-03-05')
+  assert.equal(page.text, [
+    'March 1', '11:30 PM [datetime=2026-03-01T23:30-05:00]', 'Alpha', 'March 2',
+    '04:30 [datetime=2026-03-02T04:30Z] Beta', '04:30 [datetime=2026-03-02T04:30Z] Gamma',
+  ].join('\n'))
+  assert.doesNotMatch(extractPage(input).text, /datetime=/)
+  assert.equal(extractPage({ ...input, preserveTimeline: true, maxTextChars: 20 }).textTruncated, true)
+})
+
+test('timeline rows preserve empty time labels without duplicating dates or injecting arbitrary attributes', () => {
+  const page = extractPage({
+    url: 'https://example.com/dates',
+    body: {
+      kind: 'html',
+      content: '<table><tr><td><time datetime="2026-01-01">2026-01-01</time></td>' +
+        '<td><time datetime="2026-01-02"></time></td><td><time datetime="ignore this">unknown</time></td></tr></table>',
+    },
+    preserveTimeline: true,
+    preserveTableRows: true,
+  })
+  assert.equal(page.text, '2026-01-01 | [datetime=2026-01-02] | unknown')
+})
+
+test('optional table extraction groups headers and values by row', () => {
+  const page = extractPage({
+    url: 'https://example.com/releases',
+    body: {
+      kind: 'html',
+      content: '<nav>Navigation</nav><article><script>noise()</script><table>' +
+        '<tr><th>Version</th><th>Minimum Node</th></tr>' +
+        '<tr><td>4.0</td><td>24.9</td></tr><tr><td>3.0</td><td>20</td></tr></table></article>',
+    },
+    preserveTableRows: true,
+  })
+  assert.equal(page.text, 'Version | Minimum Node\n4.0 | 24.9\n3.0 | 20')
+})
+
 test('HTML extraction keeps metadata, readable text, and absolute links', () => {
   const html = `<!doctype html>
     <html>

@@ -46,8 +46,22 @@ export interface ToolCallBlock {
   readonly arguments: string
 }
 
+/**
+ * An image supplied by the user or a tool. The payload is base64-encoded without a
+ * `data:` prefix; adapters that support vision build the provider URL.
+ */
+export interface ImageBlock {
+  readonly type: 'image'
+  /** MIME type, for example `image/png` or `image/jpeg`. */
+  readonly mediaType: string
+  /** Base64-encoded image bytes without a `data:` prefix. */
+  readonly data: string
+  /** Original file name, when the image came from disk. */
+  readonly name?: string
+}
+
 /** One content block inside a model request or response. */
-export type ContentBlock = TextBlock | ReasoningBlock | ToolCallBlock
+export type ContentBlock = TextBlock | ReasoningBlock | ToolCallBlock | ImageBlock
 
 /** Block types a provider may stream into an assistant message. */
 export type AssistantContentBlock = Extract<
@@ -201,11 +215,13 @@ export interface GenerateOptions {
   readonly tools?: readonly ToolSchema[]
   /** Provider model id; omitted means the adapter default. */
   readonly model?: string
+  /** Request phase for adapter-specific generation defaults. */
+  readonly phase?: 'research' | 'final'
 }
 
 /**
  * A provider backend registered on `ctx.llm`. Implementations own transport and
- * wire-format translation only; assembly, retries, and prompt construction
+ * wire-format translation and HTTP retries. Assembly and prompt construction
  * live above them.
  */
 export interface LlmAdapter {

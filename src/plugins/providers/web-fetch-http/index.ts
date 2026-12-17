@@ -47,6 +47,8 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /** Require a public target on each hop and enable image reads. */
+  publicOnly?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -55,6 +57,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().default(DEFAULT_TIMEOUT_MS),
   maxRedirects: z.number().default(DEFAULT_MAX_REDIRECTS),
   userAgent: z.string().default(DEFAULT_USER_AGENT),
+  publicOnly: z.boolean().default(false),
 })
 
 /**
@@ -65,7 +68,13 @@ export const Config: z<Config> = z.object({
 export function apply(ctx: Context, config: Config): void {
   const options = resolveOptions(config)
   const provider = new HttpFetchProvider(options)
-  ctx.effect(() => ctx.web.registerFetchProvider(provider))
+  ctx.effect(() => {
+    const unregister = ctx.web.registerFetchProvider(provider)
+    return () => {
+      unregister()
+      return provider.dispose()
+    }
+  })
 }
 
 /** Validate limits and fill omissions. Misconfiguration fails loud. */
@@ -92,5 +101,5 @@ function resolveOptions(config: Config): HttpFetchOptions {
     throw new HarnessError('userAgent must be non-empty', 'WEB_FETCH_INVALID_CONFIG')
   }
 
-  return { maxResponseBytes, maxBodyChars, timeoutMs, maxRedirects, userAgent }
+  return { maxResponseBytes, maxBodyChars, timeoutMs, maxRedirects, userAgent, publicOnly: config.publicOnly === true }
 }

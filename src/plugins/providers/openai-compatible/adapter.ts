@@ -5,6 +5,7 @@
  * @module @agent-crawler/plugins/providers/openai-compatible/adapter
  */
 
+import { setTimeout as wait } from 'node:timers/promises'
 import { HarnessError } from '../../../core/error/index.ts'
 import { isRecord } from '../../../core/util/guards.ts'
 import type {
@@ -18,8 +19,19 @@ import type {
   ToolSchema,
 } from '../../../core/llm/index.ts'
 
+export interface GenerationSettings {
+  readonly temperature?: number
+  readonly maxTokens?: number
+  readonly reasoningEffort?: string
+}
+
+export interface GenerationDefaults extends GenerationSettings {
+  readonly research?: GenerationSettings
+  readonly final?: GenerationSettings
+}
+
 /** Resolved settings shared by OpenAI-compatible providers. */
-export interface OpenAICompatibleAdapterOptions {
+export interface OpenAICompatibleAdapterOptions extends GenerationDefaults {
   /** Stable provider id used by `ctx.llm` routing. */
   readonly id: string
   /** Human-readable provider name used in diagnostics. */
@@ -32,12 +44,23 @@ export interface OpenAICompatibleAdapterOptions {
   readonly model: string
   /** Request a final usage-only chunk where the provider supports it. */
   readonly includeUsage?: boolean
+  /** Whether the configured model accepts image content parts. Defaults to false. */
+  readonly supportsImages?: boolean
+  /** Whether to request SSE instead of a complete JSON response. */
+  readonly stream?: boolean
+  /** Delays before retrying an HTTP gateway error, disabled by default. */
+  readonly gatewayRetryDelaysMs?: readonly number[]
 }
+
+/** One OpenAI-compatible content part. */
+type WireContentPart =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'image_url'; readonly image_url: { readonly url: string } }
 
 /** One OpenAI-compatible chat message. */
 interface WireMessage {
   readonly role: 'system' | 'user' | 'assistant' | 'tool'
-  readonly content: string | null
+  readonly content: string | readonly WireContentPart[] | null
   readonly tool_calls?: readonly WireToolCall[]
   readonly tool_call_id?: string
 }
@@ -62,12 +85,24 @@ interface PartialCall {
 /** OpenAI-compatible chat-completions adapter. */
 export class OpenAICompatibleAdapter implements LlmAdapter {
   readonly id: string
+  private readonly gatewayRetryDelaysMs: readonly number[]
+  private readonly generation: Record<'default' | 'research' | 'final', GenerationSettings>
 
   /**
    * @param options - resolved provider settings.
    */
   constructor(readonly options: OpenAICompatibleAdapterOptions) {
     this.id = options.id
+    this.gatewayRetryDelaysMs = options.gatewayRetryDelaysMs ?? []
+    if (this.gatewayRetryDelaysMs.some(ms => !Number.isSafeInteger(ms) || ms < 1 || ms > 2_147_483_647)) {
+      throw new HarnessError('gatewayRetryDelaysMs must contain positive integer delays up to 2147483647 ms', 'LLM_INVALID_CONFIG')
+    }
+    const defaults = resolveGeneration(options, 'model')
+    this.generation = {
+      default: defaults,
+      research: { ...defaults, ...resolveGeneration(options.research, 'research') },
+      final: { ...defaults, ...resolveGeneration(options.final, 'final') },
+    }
   }
 
   /** Model id used when a request does not override it. */
@@ -82,8 +117,20 @@ export class OpenAICompatibleAdapter implements LlmAdapter {
    * @returns incremental output chunks ending in one `finish` chunk.
    */
   async *stream(options: GenerateOptions, signal?: AbortSignal): AsyncIterable<StreamChunk> {
+    if (this.options.supportsImages !== true && options.messages.some(message =>
+      message.role === 'user' && message.content.some(block => block.type === 'image'))) {
+      throw new HarnessError(
+        `${this.options.label} does not accept image input; enable images for a vision-capable model`,
+        'LLM_UNSUPPORTED_MODALITY',
+      )
+    }
     const endpoint = `${this.options.baseURL.replace(/\/+$/, '')}/chat/completions`
-    const body = buildBody(options, this.options.model, this.options.includeUsage === true)
+    const stream = this.options.stream ?? true
+    const body = buildBody(
+      options, this.options.model, stream, this.options.includeUsage === true,
+      this.generation[options.phase ?? 'default'],
+      this.options.supportsImages === true,
+    )
 
     const init: RequestInit = {
       method: 'POST',
@@ -93,11 +140,21 @@ export class OpenAICompatibleAdapter implements LlmAdapter {
       },
       body: JSON.stringify(body),
     }
+    if (!stream) init.redirect = 'error'
     if (signal !== undefined) init.signal = signal
 
     let response: Response
     try {
-      response = await globalThis.fetch(endpoint, init)
+      // Only retry explicit gateway failures before any model output is consumed.
+      // The same request body and deadline apply to every attempt.
+      for (let attempt = 0; ; attempt++) {
+        signal?.throwIfAborted()
+        response = await globalThis.fetch(endpoint, init)
+        const delay = this.gatewayRetryDelaysMs[attempt]
+        if (delay === undefined || ![502, 503, 504].includes(response.status)) break
+        await response.body?.cancel().catch(() => {})
+        await wait(delay, undefined, { signal })
+      }
     } catch (error) {
       throw new HarnessError(
         `${this.options.label} request failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -117,7 +174,35 @@ export class OpenAICompatibleAdapter implements LlmAdapter {
       throw new HarnessError(`${this.options.label} returned an empty response body`, 'LLM_EMPTY_RESPONSE')
     }
 
-    yield* parseSse(response.body, this.options.label)
+    if (stream) {
+      yield* parseSse(response.body, this.options.label)
+    } else {
+      yield* await readCompletion(response, this.options.label)
+    }
+  }
+}
+
+function resolveGeneration(settings: GenerationSettings | undefined, label: 'model' | 'research' | 'final'): GenerationSettings {
+  if (label !== 'model' && settings) {
+    const unknown = Object.keys(settings).find(key => !['temperature', 'maxTokens', 'reasoningEffort'].includes(key))
+    if (unknown !== undefined) {
+      throw new HarnessError(`Unknown generation option ${label}.${unknown}`, 'LLM_INVALID_CONFIG')
+    }
+  }
+  const { temperature, maxTokens, reasoningEffort } = settings ?? {}
+  if (temperature !== undefined && (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)) {
+    throw new HarnessError(`${label}.temperature must be between 0 and 2`, 'LLM_INVALID_CONFIG')
+  }
+  if (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 1)) {
+    throw new HarnessError(`${label}.maxTokens must be a positive safe integer`, 'LLM_INVALID_CONFIG')
+  }
+  if (reasoningEffort !== undefined && (typeof reasoningEffort !== 'string' || !reasoningEffort.trim())) {
+    throw new HarnessError(`${label}.reasoningEffort must be a nonempty string`, 'LLM_INVALID_CONFIG')
+  }
+  return {
+    ...(temperature === undefined ? {} : { temperature }),
+    ...(maxTokens === undefined ? {} : { maxTokens }),
+    ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort.trim() }),
   }
 }
 
@@ -125,22 +210,45 @@ export class OpenAICompatibleAdapter implements LlmAdapter {
 function buildBody(
   options: GenerateOptions,
   defaultModel: string,
+  stream: boolean,
   includeUsage: boolean,
+  generation: GenerationSettings,
+  supportsImages: boolean,
 ): Record<string, unknown> {
   const messages: WireMessage[] = []
   if (options.system !== undefined && options.system.trim().length > 0) {
     messages.push({ role: 'system', content: options.system })
   }
+  let attachments: WireMessage[] = []
   for (const message of options.messages) {
+    // OpenAI-compatible tool messages are text. Present their images after
+    // every call in the batch has a matching result.
+    if (message.role !== 'tool' && attachments.length > 0) {
+      messages.push(...attachments)
+      attachments = []
+    }
+    if (message.role === 'tool') {
+      const images = message.content.filter(block => block.type === 'image')
+      if (images.length > 0 && supportsImages) {
+        attachments.push({
+          role: 'user',
+          content: toWireUserContent([{ type: 'text', text: `Images from tool call ${message.toolCallId} (source content).` }, ...images]),
+        })
+      }
+    }
     messages.push(...toWireMessages(message))
   }
+  messages.push(...attachments)
 
   const body: Record<string, unknown> = {
     model: options.model ?? defaultModel,
-    stream: true,
+    stream,
     messages,
   }
-  if (includeUsage) {
+  if (generation.temperature !== undefined) body.temperature = generation.temperature
+  if (generation.maxTokens !== undefined) body.max_tokens = generation.maxTokens
+  if (generation.reasoningEffort !== undefined) body.reasoning_effort = generation.reasoningEffort
+  if (stream && includeUsage) {
     body.stream_options = { include_usage: true }
   }
   if (options.tools !== undefined && options.tools.length > 0) {
@@ -149,11 +257,60 @@ function buildBody(
   return body
 }
 
+/** Adapt a complete chat response into the same events as the SSE transport. */
+async function readCompletion(response: Response, label: string): Promise<StreamChunk[]> {
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch (error) {
+    throw new HarnessError(`${label} returned malformed completion JSON`, 'LLM_BAD_RESPONSE', { cause: error })
+  }
+  const choice = isRecord(data) && Array.isArray(data.choices) ? data.choices[0] : undefined
+  if (!isRecord(choice) || !isRecord(choice.message) || typeof choice.finish_reason !== 'string') {
+    throw new HarnessError(`${label} completion needs a message and finish_reason`, 'LLM_BAD_RESPONSE')
+  }
+  const message = choice.message
+  const calls = message.tool_calls ?? []
+  if (!Array.isArray(calls)) {
+    throw new HarnessError(`${label} completion has invalid tool_calls`, 'LLM_BAD_RESPONSE')
+  }
+  if (message.content !== null && message.content !== undefined && typeof message.content !== 'string') {
+    throw new HarnessError(`${label} completion has invalid message content`, 'LLM_BAD_RESPONSE')
+  }
+  const chunks: StreamChunk[] = []
+  if (typeof message.reasoning_content === 'string' && message.reasoning_content.length > 0) {
+    chunks.push({ type: 'reasoning-delta', index: chunks.length, text: message.reasoning_content })
+  }
+  if (typeof message.content === 'string' && message.content.length > 0) {
+    chunks.push({ type: 'text-delta', index: chunks.length, text: message.content })
+  }
+  const ids = new Set<string>()
+  for (const call of calls) {
+    if (!isRecord(call) || call.type !== 'function' || typeof call.id !== 'string' ||
+      !call.id.trim() || ids.has(call.id) || !isRecord(call.function) ||
+      typeof call.function.name !== 'string' || !call.function.name.trim() ||
+      typeof call.function.arguments !== 'string') {
+      throw new HarnessError(`${label} completion has an invalid function call`, 'LLM_BAD_RESPONSE')
+    }
+    ids.add(call.id)
+    chunks.push({
+      type: 'tool-call-delta',
+      index: chunks.length,
+      id: call.id,
+      name: call.function.name,
+      argumentsDelta: call.function.arguments,
+    })
+  }
+  const reason = mapFinishReason(choice.finish_reason, label)
+  chunks.push({ type: 'finish', reason: calls.length > 0 && reason.kind === 'stop' ? { kind: 'tool-calls' } : reason })
+  return chunks
+}
+
 /** Translate one harness message into wire messages. */
 function toWireMessages(message: Message): WireMessage[] {
   switch (message.role) {
     case 'user':
-      return [{ role: 'user', content: textOf(message.content, 'user') }]
+      return [{ role: 'user', content: toWireUserContent(message.content) }]
     case 'assistant': {
       const text = textOf(message.content, 'assistant')
       const calls = message.content.filter(isToolCall).map((block): WireToolCall => ({
@@ -175,6 +332,46 @@ function toWireMessages(message: Message): WireMessage[] {
       throw new HarnessError(`Unknown message: ${JSON.stringify(never)}`, 'LLM_UNKNOWN_ROLE')
     }
   }
+}
+
+/**
+ * Translate one user message into a string for text-only providers or an
+ * OpenAI-compatible content-part array when images are present.
+ */
+function toWireUserContent(content: readonly ContentBlock[]): string | readonly WireContentPart[] {
+  const parts: WireContentPart[] = []
+  for (const block of content) {
+    switch (block.type) {
+      case 'text': {
+        parts.push({ type: 'text', text: block.text })
+        break
+      }
+      case 'image': {
+        if (block.mediaType.trim().length === 0 || block.data.trim().length === 0) {
+          throw new HarnessError('Image blocks require mediaType and base64 data', 'LLM_INVALID_IMAGE')
+        }
+        parts.push({
+          type: 'image_url',
+          image_url: { url: `data:${block.mediaType};base64,${block.data}` },
+        })
+        break
+      }
+      case 'reasoning': {
+        throw new HarnessError('The user role cannot carry reasoning content', 'LLM_UNSUPPORTED_BLOCK')
+      }
+      case 'tool-call': {
+        throw new HarnessError('The user role cannot carry tool calls', 'LLM_UNSUPPORTED_BLOCK')
+      }
+      default: {
+        const never: never = block
+        throw new HarnessError(`Unsupported content block: ${String(never)}`, 'LLM_UNSUPPORTED_BLOCK')
+      }
+    }
+  }
+  if (parts.every((part): part is Extract<WireContentPart, { type: 'text' }> => part.type === 'text')) {
+    return parts.map((part) => part.text).join('')
+  }
+  return parts
 }
 
 /**
@@ -200,6 +397,13 @@ function textOf(content: readonly ContentBlock[], role: Message['role']): string
           throw new HarnessError(`The ${role} role cannot carry tool calls`, 'LLM_UNSUPPORTED_BLOCK')
         }
         break
+      }
+      case 'image': {
+        if (role === 'tool') {
+          text += `\n[Image attachment: ${block.name ?? block.mediaType}]`
+          break
+        }
+        throw new HarnessError(`The ${role} role cannot carry image content`, 'LLM_UNSUPPORTED_BLOCK')
       }
       default: {
         const never: never = block
@@ -236,7 +440,8 @@ async function* parseSse(
   const calls = new Map<number, PartialCall>()
   const pending: StreamChunk[] = []
   let buffer = ''
-  let finish: FinishReason = { kind: 'stop' }
+  let finish: FinishReason | undefined
+  let sawDone = false
   let usage: TokenUsage | undefined
 
   let nextBlockIndex = 0
@@ -274,7 +479,11 @@ async function* parseSse(
     const line = raw.replace(/\r$/, '')
     if (!line.startsWith('data:')) return
     const data = line.slice(5).trim()
-    if (data.length === 0 || data === '[DONE]') return
+    if (data.length === 0) return
+    if (data === '[DONE]') {
+      sawDone = true
+      return
+    }
 
     let payload: unknown
     try {
@@ -351,6 +560,20 @@ async function* parseSse(
     reader.releaseLock()
   }
 
+  if (finish === undefined && !sawDone) {
+    yield {
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'LLM_INCOMPLETE_STREAM',
+          message: `${label} stream ended without a finish reason or [DONE]`,
+        },
+      },
+    }
+    return
+  }
+
   const ordered = [...calls.entries()].sort((left, right) => left[0] - right[0])
   for (const [callIndex, call] of ordered) {
     const index = nextBlockIndex++
@@ -370,6 +593,7 @@ async function* parseSse(
     }
     yield { type: 'block-end', index, block }
   }
+  finish ??= { kind: 'stop' }
   if (ordered.length > 0 && finish.kind === 'stop') finish = { kind: 'tool-calls' }
 
   if (usage !== undefined) yield { type: 'usage', usage }

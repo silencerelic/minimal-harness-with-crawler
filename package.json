@@ -10,9 +10,34 @@
     "node": ">=24.9.0"
   },
   "bin": {
-    "acd": "bin/acd.js"
+    "acd": "bin/acd.js",
+    "acd-bench": "bin/acd-bench.js"
   },
   "main": "lib/main.js",
+  "imports": {
+    "#core/llm": "./lib/core/llm/index.js",
+    "#core/session": "./lib/core/session/index.js",
+    "#core/system-prompt": "./lib/core/system-prompt/index.js",
+    "#core/tools": "./lib/core/tools/index.js",
+    "#core/agent": "./lib/core/agent/index.js",
+    "#core/agent-loop": "./lib/core/agent-loop/index.js",
+    "#core/web": "./lib/core/web/index.js",
+    "#core/crawl": "./lib/core/crawl/index.js",
+    "#core/fs": "./lib/core/fs/index.js",
+    "#plugin/llm-deepseek": "./lib/plugins/providers/deepseek/index.js",
+    "#plugin/web-search-deepseek": "./lib/plugins/websearch/deepseek/index.js",
+    "#plugin/web-search-brave": "./lib/plugins/websearch/brave/index.js",
+    "#plugin/web-search-tavily": "./lib/plugins/websearch/tavily/index.js",
+    "#plugin/web-search-serper": "./lib/plugins/websearch/serper/index.js",
+    "#plugin/web-fetch-http": "./lib/plugins/providers/web-fetch-http/index.js",
+    "#plugin/web-fetch-firecrawl": "./lib/plugins/providers/web-fetch-firecrawl/index.js",
+    "#plugin/tool-web": "./lib/plugins/tools/web/index.js",
+    "#plugin/tool-crawl": "./lib/plugins/tools/crawl/index.js",
+    "#plugin/fs-local": "./lib/plugins/providers/fs-local/index.js",
+    "#plugin/tool-fs": "./lib/plugins/tools/fs/index.js",
+    "#core/timeline": "./lib/core/timeline/index.js",
+    "#plugin/tool-timeline": "./lib/plugins/tools/timeline/index.js"
+  },
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b --pretty",
@@ -26,7 +51,8 @@
     "@deepseek-ai/cordis": "4.0.6-alpha.1",
     "@deepseek-ai/cordis-plugin-timer": "1.1.8-alpha.1",
     "@deepseek-ai/schemastery": "3.18.6-alpha.1",
-    "js-yaml": "^4.1.0"
+    "js-yaml": "^4.1.0",
+    "undici": "7.30.5"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",

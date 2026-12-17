@@ -15,16 +15,32 @@ import { WebRuntime } from '../core/web/index.ts'
 
 /** One plugin row from the Cordis config. */
 interface EntrySpec {
+  readonly id?: string
   readonly name: string
   readonly config?: unknown
+}
+
+/** Optional runtime overrides for profile rows, keyed by row id. */
+export interface MountOptions {
+  /**
+   * Config merged over the matching row's `config`. Used by launchers that
+   * receive a credential or endpoint at runtime instead of storing it in a
+   * profile file.
+   */
+  readonly overrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
 }
 
 /**
  * Load the config file and mount every enabled plugin in order.
  * @param ctx - context that will own the plugin tree.
  * @param configPath - absolute path to the Cordis profile.
+ * @param options - optional runtime row config overrides.
  */
-export async function mountTree(ctx: Context, configPath: string): Promise<void> {
+export async function mountTree(
+  ctx: Context,
+  configPath: string,
+  options: MountOptions = {},
+): Promise<void> {
   let text: string
   try {
     text = await readFile(configPath, 'utf8')
@@ -48,7 +64,7 @@ export async function mountTree(ctx: Context, configPath: string): Promise<void>
       )
     }
     const plugin = selectPlugin(namespace, entry.name)
-    await ctx.plugin(plugin, entry.config)
+    await ctx.plugin(plugin, mergeOverride(entry, options.overrides))
   }
 
   // Provider plugins register after `ctx.web`; validate configured ids once the
@@ -91,10 +107,33 @@ function parseConfig(text: string, file: string): EntrySpec[] {
     if (typeof name !== 'string' || name.trim().length === 0) {
       throw new HarnessError(`${file}: entry ${index + 1} needs a non-empty name`, 'CLI_CONFIG_SHAPE')
     }
+    const id = typeof row.id === 'string' && row.id.trim().length > 0 ? row.id.trim() : undefined
     if (row.disabled === true) return
-    entries.push({ name, config: row.config })
+    entries.push({
+      ...(id === undefined ? {} : { id }),
+      name,
+      config: row.config,
+    })
   })
   return entries
+}
+
+/** Merge a runtime override over one row's declared config. */
+function mergeOverride(
+  entry: EntrySpec,
+  overrides: MountOptions['overrides'],
+): unknown {
+  if (entry.id === undefined || overrides === undefined) return entry.config
+  const override = overrides[entry.id]
+  if (override === undefined) return entry.config
+  if (entry.config === undefined) return override
+  if (!isRecord(entry.config)) {
+    throw new HarnessError(
+      `Cannot override config for row "${entry.id}": declared config is not a mapping`,
+      'CLI_CONFIG_SHAPE',
+    )
+  }
+  return { ...entry.config, ...override }
 }
 
 /** Choose the plugin export from a loaded module namespace. */

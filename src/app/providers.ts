@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '../core/error/index.ts'
 import type { WebProviderSelection, WebSearchStrategy } from '../core/web/index.ts'
 
-const USAGE = '用法：/provider、/provider search <id>[,<id>...] 或 /provider fetch <id>'
+const USAGE = '用法：/provider、/provider search <id>[,<id>...] 或 /provider fetch <id>[,<id>...]'
 
 /**
  * Apply one `/provider` command.
@@ -31,8 +31,11 @@ export function handleProviderCommand(ctx: Context, rest: string): string {
     return `搜索 provider 已切换为 ${ids.join(' + ')}。`
   }
   if (capability === 'fetch') {
-    ctx.web.selectFetchProvider(id)
-    return `抓取 provider 已切换为 ${id}。`
+    const ids = id.split(',').map((part) => part.trim())
+    ctx.web.selectFetchProviders(ids)
+    return ids.length > 1
+      ? `抓取 provider 已切换为 ${ids.join(' + ')}。`
+      : `抓取 provider 已切换为 ${ids[0]}。`
   }
   throw new HarnessError(
     `未知能力：${capability ?? ''}。${USAGE}`,
@@ -47,9 +50,10 @@ export function handleProviderCommand(ctx: Context, rest: string): string {
  */
 export function describeProviders(ctx: Context): string {
   const search = ctx.web.searchSelection()
+  const fetch = ctx.web.fetchSelection()
   return [
     `搜索：${selectionLabel(ctx.web.listSearchProviders(), search.ids, search.strategy)}`,
-    `抓取：${selectionLabel(ctx.web.listFetchProviders())}`,
+    `抓取：${selectionLabel(ctx.web.listFetchProviders(), fetch.ids)}`,
     USAGE,
   ].join('\n')
 }
@@ -69,7 +73,9 @@ function selectionLabel(
   const usable = entries.filter((entry) => entry.available).map((entry) => entry.id)
   const unavailable = entries.filter((entry) => !entry.available).map((entry) => entry.id)
   const head = active.length > 1
-    ? `${active.map((entry) => entry.id).join(' + ')}（${strategy ?? 'merge'}）`
+    ? strategy === undefined
+      ? active.map((entry) => entry.id).join(' + ')
+      : `${active.map((entry) => entry.id).join(' + ')}（${strategy}）`
     : active.length === 1
       ? active[0]!.id
       : usable.length === 1 ? `${usable[0]}（自动）`

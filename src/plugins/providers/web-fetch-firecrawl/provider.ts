@@ -5,6 +5,8 @@
  * @module @agent-crawler/plugins/providers/web-fetch-firecrawl/provider
  */
 
+import { dateLabel } from '../../../core/util/guards.ts'
+import { unwrapPreformattedJson } from '../../../core/extract/index.ts'
 import { HarnessError } from '../../../core/error/index.ts'
 import type { WebFetchProvider, WebFetchRequest, WebFetchResult } from '../../../core/web/index.ts'
 
@@ -19,6 +21,8 @@ export interface FirecrawlFetchOptions {
   readonly baseURL: string
   /** Firecrawl scrape timeout in milliseconds. */
   readonly timeoutMs: number
+  /** Local deadline for receiving the complete response, in milliseconds. */
+  readonly requestTimeoutMs?: number
   /** Maximum decoded HTML or markdown characters kept in the body. */
   readonly maxBodyChars: number
   /** Ask Firecrawl to strip chrome before returning HTML. */
@@ -32,11 +36,14 @@ export interface FirecrawlFetchOptions {
 /** Firecrawl-backed fetch provider. */
 export class FirecrawlFetchProvider implements WebFetchProvider {
   readonly id = FETCH_PROVIDER_ID
+  private readonly requestTimeoutMs: number
 
   /**
    * @param options - resolved credential, endpoint, and limits.
    */
-  constructor(readonly options: FirecrawlFetchOptions) {}
+  constructor(readonly options: FirecrawlFetchOptions) {
+    this.requestTimeoutMs = options.requestTimeoutMs ?? options.timeoutMs + 5_000
+  }
 
   /** @returns true; Firecrawl accepts anonymous scraping with lower limits. */
   available(): boolean {
@@ -59,7 +66,7 @@ export class FirecrawlFetchProvider implements WebFetchProvider {
       headers.authorization = `Bearer ${this.options.apiKey}`
     }
 
-    const timeout = AbortSignal.timeout(this.options.timeoutMs + 5_000)
+    const timeout = AbortSignal.timeout(this.requestTimeoutMs)
     const composed = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     let response: Response
     try {
@@ -145,8 +152,9 @@ export function mapScrapeResponse(
   let content: string
   let kind: 'html' | 'text'
   if (html !== undefined) {
-    content = html
-    kind = 'html'
+    const json = unwrapPreformattedJson(html)
+    content = json ?? html
+    kind = json === undefined ? 'html' : 'text'
   } else if (markdown !== undefined) {
     content = markdown
     kind = 'text'
@@ -156,8 +164,15 @@ export function mapScrapeResponse(
 
   const truncated = content.length > maxBodyChars
   const pageStatus = readStatusCode(metadata.statusCode)
+  const updatedAt = dateLabel(metadata['article:modified_time']) ?? dateLabel(metadata.dateModified)
+  const archivedAt = dateLabel(metadata['memento-datetime'])
+  const publishedAt = dateLabel(metadata['article:published_time']) ?? dateLabel(metadata.publishedTime)
+    ?? dateLabel(metadata.publishedDate) ?? dateLabel(metadata.datePublished)
   return {
     url: readFinalUrl(metadata.url) ?? requestedUrl,
+    ...(updatedAt ? { updatedAt } : {}),
+    ...(archivedAt ? { archivedAt } : {}),
+    ...(publishedAt === undefined ? {} : { publishedAt }),
     statusCode: pageStatus === 304 ? 200 : pageStatus,
     body: {
       kind,

@@ -20,7 +20,7 @@ import * as toolCrawl from '../lib/plugins/tools/crawl/index.js'
 const fakeAgent = { id: 'agent-1', sessionId: 'session-1' }
 
 const PAGES = new Map([
-  ['https://a.example/start', html('A start', 'Alpha &amp; beta', '/next')],
+  ['https://a.example/start', { ...html('A start', 'Alpha &amp; beta', '/next'), publishedAt: '2026-04-03' }],
   ['https://b.example/start', html('B start', 'Bravo page')],
   ['https://a.example/next', html('A next', 'Second page', '/deep')],
   ['https://a.example/deep', html('A deep', 'Should not be fetched')],
@@ -156,6 +156,41 @@ test('fused crawl records backend provenance and partial failures', async () => 
   }
 })
 
+test('document records store the fetch provider that served the page', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'acd-crawl-fetchby-'))
+  const fetchResult = { active: 0, peak: 0, fetched: [] }
+  const ctx = await mountCrawl(dir, fetchResult)
+  ctx.web.registerSearchProvider(fakeSearch({ queries: [] }))
+  ctx.web.registerFetchProvider({
+    id: 'exhausted',
+    available: () => true,
+    async fetch() {
+      throw new HarnessError(
+        'Firecrawl scrape returned HTTP 402: credit exhausted',
+        'WEB_FETCH_HTTP_ERROR',
+      )
+    },
+  })
+  ctx.web.registerFetchProvider(fakeFetch(fetchResult))
+  ctx.web.selectFetchProviders(['exhausted', 'fake-fetch'])
+
+  try {
+    const result = await ctx.crawl.run({ topic: '兜底' })
+    const records = (await readFile(result.datasetPath, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    const documents = records.filter((record) => record.type === 'document')
+    assert.equal(documents.length, 3)
+    for (const document of documents) assert.equal(document.fetchedBy, 'fake-fetch')
+    const failed = records.find((record) => record.type === 'failure')
+    assert.match(failed.error, /All web fetch providers failed/)
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('crawl follows same-site links with bounded concurrency and writes provenance', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'acd-crawl-'))
   const searchResult = { queries: [] }
@@ -195,6 +230,8 @@ test('crawl follows same-site links with bounded concurrency and writes provenan
 
     const start = documents.find((record) => record.url === 'https://a.example/start')
     assert.equal(start.title, 'A start')
+    assert.equal(start.publishedAt, '2026-04-03')
+    assert.ok(Number.isFinite(Date.parse(start.fetchedAt)))
     assert.match(start.text, /Alpha & beta/)
     assert.match(start.contentHash, /^[a-f0-9]{64}$/)
     assert.equal(start.depth, 0)

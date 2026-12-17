@@ -4,7 +4,7 @@
  * @module @agent-crawler/app/tui/state
  */
 
-import type { ContentBlock, ModelRoute } from '../../core/llm/index.ts'
+import type { ContentBlock, ImageBlock, ModelRoute } from '../../core/llm/index.ts'
 import type { SessionEvent } from '../../core/session/index.ts'
 import type { ConversationSnapshot, ConversationStatus, TurnOutcome } from '../conversation.ts'
 import type { HistorySummary } from '../history.ts'
@@ -25,7 +25,10 @@ export type TuiEntry =
     readonly name: string
     readonly detail: string
     readonly status: ToolStatus
+    /** First lines of the result, shown in generic tool cards. */
     readonly summary: string
+    /** Bounded result excerpt used by structured cards such as crawl_topic. */
+    readonly body: string
   }
   | { readonly kind: 'notice'; readonly text: string; readonly tone: NoticeTone }
 
@@ -36,6 +39,8 @@ export interface TuiState {
   readonly historySelection: number
   readonly entries: readonly TuiEntry[]
   readonly input: string
+  /** Images attached to the next submitted message. */
+  readonly attachments: readonly ImageBlock[]
   /** Cursor position measured in Unicode code points. */
   readonly cursor: number
   readonly history: readonly string[]
@@ -55,6 +60,10 @@ export interface TuiState {
 const MAX_ENTRIES = 500
 /** Maximum remembered input lines. */
 const MAX_HISTORY = 100
+/** Result excerpt lines kept per tool entry for structured cards. */
+const TOOL_BODY_LINES = 40
+/** Character cap for a tool result excerpt. */
+const TOOL_BODY_CHARS = 4_000
 
 /** Build the initial state from the controller snapshot. */
 export function createTuiState(snapshot: ConversationSnapshot): TuiState {
@@ -64,6 +73,7 @@ export function createTuiState(snapshot: ConversationSnapshot): TuiState {
     historySelection: 0,
     entries: [],
     input: '',
+    attachments: [],
     cursor: 0,
     history: [],
     historyIndex: -1,
@@ -86,6 +96,7 @@ export function applyConversationState(state: TuiState, snapshot: ConversationSn
       historySelection: 0,
       entries: [],
       input: '',
+      attachments: [],
       cursor: 0,
       historyIndex: -1,
       draft: '',
@@ -136,11 +147,13 @@ export function applySessionEvent(state: TuiState, event: SessionEvent): TuiStat
         detail: formatArgs(event.args),
         status: 'running',
         summary: '等待结果…',
+        body: '',
       })
     }
     case 'tool/result': {
       const text = textOf(event.message.content).trim()
       const summary = firstLines(text, 3, 240)
+      const body = firstLines(text, TOOL_BODY_LINES, TOOL_BODY_CHARS)
       const status: ToolStatus = event.message.isError === true ? 'error' : 'ok'
       const index = findTool(state.entries, event.message.toolCallId)
       if (index < 0) {
@@ -151,10 +164,11 @@ export function applySessionEvent(state: TuiState, event: SessionEvent): TuiStat
           detail: '',
           status,
           summary,
+          body,
         })
       }
       const entries = state.entries.slice()
-      entries[index] = { ...entries[index] as Extract<TuiEntry, { kind: 'tool' }>, status, summary }
+      entries[index] = { ...entries[index] as Extract<TuiEntry, { kind: 'tool' }>, status, summary, body }
       return { ...state, entries }
     }
     case 'turn/end': {
@@ -191,6 +205,17 @@ export function rememberInput(state: TuiState, text: string): TuiState {
     ? state.history
     : [...state.history, value].slice(-MAX_HISTORY)
   return { ...state, history, historyIndex: -1, draft: '' }
+}
+
+/** Append one image to the pending attachments. */
+export function attachImage(state: TuiState, image: ImageBlock): TuiState {
+  return { ...state, attachments: [...state.attachments, image] }
+}
+
+/** Remove the most recently attached image. */
+export function removeLastAttachment(state: TuiState): TuiState {
+  if (state.attachments.length === 0) return state
+  return { ...state, attachments: state.attachments.slice(0, -1) }
 }
 
 /** Insert text at the cursor, ignoring control characters. */
@@ -230,9 +255,14 @@ export function setCursor(state: TuiState, cursor: number): TuiState {
   return { ...state, cursor: Math.max(0, Math.min(charsOf(state.input).length, cursor)) }
 }
 
-/** Clear the current input and reset history browsing. */
-export function clearInput(state: TuiState): TuiState {
+/** Clear the input and reset history browsing without touching attachments. */
+export function clearText(state: TuiState): TuiState {
   return { ...state, input: '', cursor: 0, historyIndex: -1, draft: '' }
+}
+
+/** Clear the current input, attachments, and history browsing. */
+export function clearInput(state: TuiState): TuiState {
+  return { ...clearText(state), attachments: [] }
 }
 
 /** Replace the input, used by history navigation and tests. */
@@ -272,12 +302,17 @@ export function setBounce(state: TuiState, bounce: number): TuiState {
   return { ...state, bounce }
 }
 
-/** Join text content blocks, ignoring reasoning and tool calls. */
+/** Join text blocks and image placeholders, ignoring reasoning and tool calls. */
 function textOf(content: readonly ContentBlock[]): string {
-  return content
-    .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
-    .map((block) => block.text)
-    .join('')
+  let text = ''
+  for (const block of content) {
+    if (block.type === 'text') {
+      text += block.text
+    } else if (block.type === 'image') {
+      text += `${text.length > 0 ? ' ' : ''}[图片: ${block.name ?? block.mediaType}]`
+    }
+  }
+  return text
 }
 
 /** Compact one tool call argument record for the card header. */

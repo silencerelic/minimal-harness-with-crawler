@@ -41,6 +41,11 @@ export interface CrawlDocumentRecord {
   readonly title: string
   readonly text: string
   readonly links: readonly string[]
+  /**
+   * Fetch provider that served this page. Present when an ordered fallback
+   * chain (for example `[firecrawl, http]`) served the request.
+   */
+  readonly fetchedBy?: string
   /** Search backends that surfaced this URL as a seed, in configured order. */
   readonly discoveredBy?: readonly string[]
   readonly canonicalUrl?: string

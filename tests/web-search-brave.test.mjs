@@ -155,3 +155,12 @@ test('Brave provider availability tracks the credential', () => {
   assert.equal(missing.available(), false)
   assert.equal(present.available(), true)
 })
+
+test('Brave preserves page dates without assigning dates to undated counts', () => {
+  const { sources } = mapSearchResponse({ web: { results: [
+    { url: 'https://one.example', page_age: '2025-01-02T04:00:00Z', age: 'last week' },
+    { url: 'https://two.example', age: '3 days ago' },
+    { url: 'https://three.example', age: 30 },
+  ] } })
+  assert.deepEqual(sources.map(item => item.dateLabel), ['2025-01-02T04:00:00Z', '3 days ago', undefined])
+})

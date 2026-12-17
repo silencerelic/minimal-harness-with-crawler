@@ -1,0 +1,95 @@
+- id: timer
+  name: '@deepseek-ai/cordis-plugin-timer'
+
+- id: llm
+  name: '#core/llm'
+
+- id: llm-deepseek
+  name: '#plugin/llm-deepseek'
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: https://api.deepseek.com
+    model: deepseek-flash
+    images: true
+
+- id: session
+  name: '#core/session'
+
+- id: system-prompt
+  name: '#core/system-prompt'
+  config:
+    persona: You are a minimal crawler agent. Use the available tools and cite sources.
+
+- id: tools
+  name: '#core/tools'
+
+- id: agent
+  name: '#core/agent'
+
+- id: agent-loop
+  name: '#core/agent-loop'
+  config:
+    maxSteps: 16
+
+- id: web
+  name: '#core/web'
+  config:
+    searchProvider: serper
+    fetchProvider: http
+
+- id: web-search-serper
+  name: '#plugin/web-search-serper'
+  config:
+    apiKeyEnv: SERPER_API_KEY
+    baseURL: https://google.serper.dev
+    maxResults: 10
+
+- id: web-fetch-http
+  name: '#plugin/web-fetch-http'
+  config:
+    publicOnly: true
+    timeoutMs: 30000
+    maxBodyChars: 500000
+
+- id: tool-web
+  name: '#plugin/tool-web'
+  config:
+    search: true
+    fetch: true
+    fetchExtractHtml: true
+    fetchPreviewChars: 6000
+    fetchChunkChars: 12000
+    reuseObservations: true
+    searchSnippetChars: 600
+
+- id: crawl
+  name: '#core/crawl'
+  config:
+    outputDir: data
+    concurrency: 4
+    maxPages: 40
+    maxDepth: 1
+    perHostDelayMs: 1000
+    timeoutMs: 20000
+    maxLinksPerPage: 20
+    maxTextChars: 20000
+    minTextChars: 200
+    searchMaxResults: 8
+
+- id: tool-crawl
+  name: '#plugin/tool-crawl'
+  config:
+    summarySources: 5
+
+- id: fs
+  name: '#core/fs'
+  config:
+    provider: local
+
+- id: fs-local
+  name: '#plugin/fs-local'
+
+- id: tool-fs
+  name: '#plugin/tool-fs'
+  config:
+    read: true

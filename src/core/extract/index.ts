@@ -22,6 +22,8 @@ export interface ExtractedPage {
   readonly siteName?: string
   /** Author metadata, when present. */
   readonly author?: string
+  /** Modification timestamp from metadata, when present. */
+  readonly updatedAt?: string
   /** Publication timestamp from metadata, when present. */
   readonly publishedAt?: string
   /** Meta description, when present. */
@@ -40,6 +42,10 @@ export interface ExtractInput {
     | { readonly kind: 'text'; readonly content: string }
   /** Maximum characters retained in `text`. Defaults to 20,000. */
   readonly maxTextChars?: number
+  /** Render HTML table rows with visible cell separators. */
+  readonly preserveTableRows?: boolean
+  /** Keep timeline entries and inline time attributes in readable fetch output. */
+  readonly preserveTimeline?: boolean
 }
 
 const DEFAULT_MAX_TEXT_CHARS = 20_000
@@ -271,7 +277,7 @@ export function extractPage(input: ExtractInput): ExtractedPage {
     }
   }
 
-  return extractHtml(input.body.content, input.url, maxTextChars)
+  return extractHtml(input.body.content, input.url, maxTextChars, input.preserveTableRows === true, input.preserveTimeline === true)
 }
 
 /**
@@ -296,6 +302,105 @@ export function extractLinks(html: string, baseUrl: string): readonly string[] {
   return links
 }
 
+/** Extract text from a JSON response wrapped in an HTML preformatted block. */
+export function unwrapPreformattedJson(html: string): string | undefined {
+  const body = html.trimStart()
+  const wrapper = /^(?:<!doctype\s+html[^>]*>\s*)?(?:<html\b[^>]*>\s*)?(?:<head\b[^>]*>[^]*?<\/head\s*>\s*)?(?:<body\b[^>]*>\s*)?<pre\b[^>]*>/i.exec(body)
+  if (wrapper === null) return undefined
+  const rest = body.slice(wrapper[0].length)
+  const closing = /<\/pre\s*>/i.exec(rest)
+  if (closing !== null && !/^\s*(?:<\/body\s*>\s*)?(?:<\/html\s*>\s*)?$/i.test(rest.slice(closing.index + closing[0].length))) {
+    return undefined
+  }
+  const text = decodeEntities(closing === null ? rest : rest.slice(0, closing.index)).trim()
+  return /^[\[{]/.test(text) ? text : undefined
+}
+
+/** Public HTTP(S) reference as written by the page, preserving query order and encoding. */
+function resolveReference(value: string, base: string): string | undefined {
+  const url = URL.parse(decodeEntities(value.trim()), base)
+  if (!value.trim() || url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')
+    || url.username || url.password || url.href.length > 2_048) return undefined
+  return url.href
+}
+
+export interface PageImageReference {
+  readonly src: string
+  readonly caption?: string
+}
+
+/** Keep image references and their own captions, without loading the resource. */
+export function pageImages(html: string, url: string, limit: number): readonly PageImageReference[] {
+  const found = new Map<string, PageImageReference>()
+  const regions = stripInactiveMarkup(html)
+    .split(/(<figure\b[^>]*>[^]*?<\/figure\s*>)/gi)
+  // Captioned figures precede layout images in the result.
+  const ordered = [...regions.filter((_, index) => index % 2 === 1), ...regions.filter((_, index) => index % 2 === 0)]
+  for (const region of ordered) {
+    const caption = htmlToText(/<figcaption\b[^>]*>([^]*?)<\/figcaption\s*>/i.exec(region)?.[1] ?? '')
+    for (const matched of region.matchAll(/<(?:img|source)\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
+      const attrs = readAttributes(matched[0])
+      const srcset = attrs['data-srcset'] ?? attrs.srcset
+      const candidates = [attrs['data-src'], ...(srcset?.split(',').map(item => item.trim().split(/\s+/, 1)[0]).reverse()
+        ?? []), attrs.src]
+      const description = (caption || decodeEntities(attrs.alt ?? '')).trim().slice(0, 240)
+      for (const candidate of candidates) {
+        if (!candidate) continue
+        const src = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(candidate)
+          ? candidate : resolveReference(candidate, url)
+        if (src === undefined || found.has(src)) continue
+        found.set(src, { src, ...(description ? { caption: description } : {}) })
+        if (found.size === limit) return [...found.values()]
+        break
+      }
+    }
+  }
+  return [...found.values()]
+}
+
+/** Source rows with a local date and link, plus explicit forward pagination. */
+export function pageListing(html: string, url: string, limit: number) {
+  const source = stripInactiveMarkup(html)
+  const rows = new Map<string, { url: string; title: string; dateLabel: string }>()
+  const rowPattern = /<(li|tr|article)\b[^>]*>([^]*?)<\/\1\s*>/gi
+  let more = false
+  for (const [, , row] of source.matchAll(rowPattern)) {
+    if (!row) continue
+    const timeTag = /<time\b[^>]*>/i.exec(row)?.[0]
+    const rendered = htmlToText(row)
+    const day = timeTag === undefined ? undefined : readAttributes(timeTag).datetime
+    const dateLabel = day ?? /(?:19|20)\d{2}(?:[-/.]\d{1,2}[-/.]\d{1,2}|年\s*\d{1,2}月\s*\d{1,2}日)/.exec(rendered)?.[0]
+    if (!dateLabel || dateLabel.length > 100) continue
+    const anchor = /(<a\b[^>]*>)([^]*?)<\/a\s*>/i.exec(row)
+    const href = anchor?.[1] === undefined ? undefined : readAttributes(anchor[1]).href
+    const target = href === undefined ? undefined : resolveReference(href, url)
+    const title = htmlToText(anchor?.[2] ?? '').slice(0, 240)
+    if (target === undefined || !title) continue
+    const key = JSON.stringify([target, dateLabel])
+    if (rows.has(key)) continue
+    if (rows.size === limit) {
+      more = true
+      break
+    }
+    rows.set(key, { url: target, title, dateLabel })
+  }
+  const nextPages = new Set<string>()
+  for (const [tag, label] of source.matchAll(/<(?:link|a)\b[^>]*>(?:([^<]{0,30})<\/a\s*>)?/gi)) {
+    const attrs = readAttributes(tag.slice(0, tag.indexOf('>') + 1))
+    if (!attrs.href) continue
+    if (!attrs.rel?.toLowerCase().split(/\s+/).includes('next')
+      && !/^(?:下一页|下页|next(?: page)?|›|»)[\s›»>]*$/i.test((label ?? attrs['aria-label'] ?? '').trim())) continue
+    const target = resolveReference(attrs.href, url)
+    if (target !== undefined && target !== url) nextPages.add(target)
+    if (nextPages.size === limit) break
+  }
+  return { rows: [...rows.values()], nextPages: [...nextPages], more }
+}
+
+function stripInactiveMarkup(html: string): string {
+  return html.replace(/<!--[^]*?-->|<(script|style|noscript|template)\b[^>]*>[^]*?<\/\1\s*>/gi, '')
+}
+
 /**
  * Convert HTML to readable text using block-level line breaks and entity
  * decoding. Inline tags vanish without inserting spaces so code and words are
@@ -312,15 +417,38 @@ export function htmlToText(html: string): string {
   return normalizeText(decodeEntities(cleaned))
 }
 
-function extractHtml(html: string, url: string, maxTextChars: number): ExtractedPage {
+/** Keep cells from the same well-formed row together. */
+function htmlWithTableRowsToText(html: string): string {
+  const parts = html.split(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)
+  return parts.map((part, index) => {
+    if (index % 2 === 0) return htmlToText(part)
+    const cells = Array.from(part.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi),
+      (match) => collapseWhitespace(htmlToText(match[2]!)))
+    return cells.length > 0 ? cells.join(' | ') : htmlToText(part)
+  }).filter((part) => part.length > 0).join('\n')
+}
+
+/** Keep source precision and offsets without assigning a meaning to the timestamp. */
+function annotateTimes(html: string): string {
+  return html.replace(/(<time(?=[\s>])[^>]*>)([\s\S]*?)<\/time\s*>/gi, (full: string, tag: string, inner: string) => {
+    const value = decodeEntities(readAttributes(tag).datetime ?? '').trim()
+    if (!/^[0-9][0-9TtZzWw:+. -]*$/.test(value) || htmlToText(inner) === value) return full
+    return `${full} [datetime=${value}]`
+  })
+}
+
+function extractHtml(
+  html: string, url: string, maxTextChars: number, preserveTableRows: boolean, preserveTimeline: boolean,
+): ExtractedPage {
   const meta = readMeta(html)
-  const content = selectContent(html)
+  const content = selectContent(html, preserveTimeline)
   const rawTitle = meta.title ?? readTitleTag(html) ?? readFirstHeading(html) ?? ''
   const title = truncate(
     collapseWhitespace(decodeEntities(rawTitle)) || hostnameOf(url),
     TITLE_MAX_CHARS,
   )
-  const normalized = htmlToText(content)
+  const readable = preserveTimeline ? annotateTimes(content) : content
+  const normalized = preserveTableRows ? htmlWithTableRowsToText(readable) : htmlToText(readable)
   const text = truncate(normalized, maxTextChars)
   const contentLinks = extractLinks(content, url)
   const page: ExtractedPage = {
@@ -338,6 +466,7 @@ function extractHtml(html: string, url: string, maxTextChars: number): Extracted
   if (author.trim().length > 0) {
     Object.assign(page, { author: collapseWhitespace(author) })
   }
+  if (meta.updatedAt) Object.assign(page, { updatedAt: decodeEntities(meta.updatedAt).trim() })
   const publishedAt = decodeEntities(meta.publishedAt
     ?? readMetaContent(html, 'property', 'article:published_time')
     ?? readMetaContent(html, 'name', 'date')
@@ -374,12 +503,19 @@ interface TagToken {
  * container, else the whole document; then drop site chrome. Falls back to
  * the unpruned region when pruning would remove a long page.
  */
-function selectContent(html: string): string {
+function selectContent(html: string, preserveTimeline: boolean): string {
   const body = stripBoilerplate(html)
+  // Keep surrounding date headings and sibling entries on archive pages.
+  if (preserveTimeline && /<article[\s>]/i.test(body)) {
+    const region = largestElementInner(body, 'main')?.inner ?? body
+    if (/<article[\s>][\s\S]*?<\/article\s*>[\s\S]*?<article[\s>]/i.test(region)) {
+      return removeNoise(region, true)
+    }
+  }
   const article = largestElementInner(body, 'article')
   const main = article === undefined ? largestElementInner(body, 'main') : undefined
   const region = article?.inner ?? main?.inner ?? largestContentRegion(body) ?? body
-  const cleaned = removeNoise(region)
+  const cleaned = removeNoise(region, preserveTimeline)
   if (textLength(cleaned) < 200 && textLength(region) > 600) return region
   return cleaned
 }
@@ -433,8 +569,9 @@ function stripBoilerplate(html: string): string {
 }
 
 /** Remove site chrome and widget containers from one selected region. */
-function removeNoise(html: string): string {
-  const withoutChrome = removeElements(html, NOISE_TAGS)
+function removeNoise(html: string, preserveTimeline: boolean): string {
+  const withoutChrome = removeElements(html, NOISE_TAGS, (_attrs, inner, name) =>
+    !preserveTimeline || name !== 'header' || !/<time[\s>]/i.test(inner))
   return removeElements(withoutChrome, NOISE_CONTAINER_TAGS, isNoiseContainer)
 }
 
@@ -471,7 +608,7 @@ function anchorTextLength(html: string): number {
 function removeElements(
   html: string,
   tags: ReadonlySet<string>,
-  predicate?: (attrs: string, inner: string) => boolean,
+  predicate?: (attrs: string, inner: string, name: string) => boolean,
 ): string {
   const tokens = tokenizeTags(html)
   let output = ''
@@ -486,7 +623,7 @@ function removeElements(
       : findMatchingClose(tokens, index)
     const innerStart = token.index + token.full.length
     const innerEnd = closeIndex === undefined ? html.length : tokens[closeIndex]!.index
-    if (predicate !== undefined && !predicate(token.attrs, html.slice(innerStart, innerEnd))) continue
+    if (predicate !== undefined && !predicate(token.attrs, html.slice(innerStart, innerEnd), token.name)) continue
 
     output += html.slice(cursor, token.index)
     if (closeIndex === undefined) {
@@ -582,6 +719,7 @@ interface MetaFields {
   readonly description?: string
   readonly siteName?: string
   readonly author?: string
+  readonly updatedAt?: string
   readonly publishedAt?: string
 }
 
@@ -591,6 +729,7 @@ function readMeta(html: string): MetaFields {
     description?: string
     siteName?: string
     author?: string
+    updatedAt?: string
     publishedAt?: string
   } = {}
   for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
@@ -602,6 +741,7 @@ function readMeta(html: string): MetaFields {
     if (key === 'og:description' || key === 'description') fields.description ??= content
     if (key === 'og:site_name') fields.siteName ??= content
     if (key === 'author' || key === 'article:author') fields.author ??= content
+    if (key === 'article:modified_time' || key === 'datemodified') fields.updatedAt ??= content
     if (key === 'article:published_time' || key === 'date') fields.publishedAt ??= content
   }
   return fields

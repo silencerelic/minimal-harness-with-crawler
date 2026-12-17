@@ -7,7 +7,7 @@
  */
 
 import { HarnessError } from '../../../core/error/index.ts'
-import { isRecord } from '../../../core/util/guards.ts'
+import { dateLabel, isRecord } from '../../../core/util/guards.ts'
 import type { WebSearchProvider, WebSearchRequest, WebSearchResult, WebSearchSource } from '../../../core/web/index.ts'
 
 /** Provider id used in `ctx.web` configuration. */
@@ -139,7 +139,7 @@ export class DeepseekSearchProvider implements WebSearchProvider {
 export function mapSearchResponse(data: unknown): WebSearchResult {
   const blocks = isRecord(data) && Array.isArray(data.content) ? data.content : []
   const snippets = new Map<string, string>()
-  const results: Array<{ readonly url: string; readonly title?: string }> = []
+  const results: WebSearchSource[] = []
   let errorCode: string | undefined
 
   for (const block of blocks) {
@@ -167,7 +167,9 @@ export function mapSearchResponse(data: unknown): WebSearchResult {
     for (const item of block.content) {
       if (!isRecord(item) || item.type !== 'web_search_result') continue
       if (typeof item.url !== 'string' || item.url.length === 0) continue
+      const date = dateLabel(item.page_age)
       results.push({
+        ...(date === undefined ? {} : { dateLabel: date }),
         url: item.url,
         ...(typeof item.title === 'string' ? { title: item.title } : {}),
       })
@@ -181,8 +183,7 @@ export function mapSearchResponse(data: unknown): WebSearchResult {
     seen.add(result.url)
     const snippet = snippets.get(result.url)
     sources.push({
-      url: result.url,
-      ...(result.title === undefined ? {} : { title: result.title }),
+      ...result,
       ...(snippet === undefined ? {} : { snippet }),
     })
   }

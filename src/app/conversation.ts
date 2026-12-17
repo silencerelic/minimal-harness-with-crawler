@@ -9,7 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '../core/agent/index.ts'
 import { HarnessError } from '../core/error/index.ts'
 import { createUserMessage } from '../core/llm/index.ts'
-import type { ModelRoute } from '../core/llm/index.ts'
+import type { ContentBlock, ImageBlock, ModelRoute } from '../core/llm/index.ts'
 import type { SessionEvent, SessionEventInput, SessionId } from '../core/session/index.ts'
 
 /** Lifecycle of the single conversation turn. */
@@ -95,21 +95,26 @@ export class ConversationController {
 
   /**
    * Append one user message and drive a turn.
-   * @param text - non-empty user input.
+   * @param text - user input; may be empty when images are attached.
+   * @param images - attached images, recorded after the text block.
    * @returns how the turn ended.
    */
-  async send(text: string): Promise<TurnOutcome> {
+  async send(text: string, images: readonly ImageBlock[] = []): Promise<TurnOutcome> {
     const value = text.trim()
-    if (value.length === 0) {
-      throw new HarnessError('Message must be non-empty', 'CONVERSATION_EMPTY_INPUT')
+    if (value.length === 0 && images.length === 0) {
+      throw new HarnessError('Message or image must be non-empty', 'CONVERSATION_EMPTY_INPUT')
     }
     if (this.status !== 'idle') {
       throw new HarnessError('A turn is already running', 'CONVERSATION_BUSY')
     }
 
+    const content: ContentBlock[] = [
+      ...(value.length > 0 ? [{ type: 'text' as const, text: value }] : []),
+      ...images,
+    ]
     this.ctx.sessions.append(this.sessionId, {
       type: 'user/message',
-      message: createUserMessage({ content: [{ type: 'text', text: value }] }),
+      message: createUserMessage({ content }),
     })
 
     const controller = new AbortController()

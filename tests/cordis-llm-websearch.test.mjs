@@ -176,7 +176,7 @@ test('a Cordis agent turn calls llm and web_search through their seams', async (
     assert.equal(final.type, 'assistant/message')
     assert.equal(final.message.role, 'assistant')
     assert.equal(final.message.source.provider, 'deepseek')
-    assert.equal(final.message.source.model, 'deepseek-chat')
+    assert.equal(final.message.source.model, 'deepseek-flash')
     assert.deepEqual(final.message.content, [{
       type: 'text',
       text: `A Cordis plugin is a reversible effect. Source: ${SOURCE_URL}`,

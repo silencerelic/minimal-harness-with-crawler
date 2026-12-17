@@ -6,7 +6,7 @@
  */
 
 import { canonicalizeUrl } from '../util/url.ts'
-import type { WebSearchResult, WebSearchSource, WebSearchStrategy } from './types.ts'
+import type { SearchExcerpt, WebSearchResult, WebSearchSource, WebSearchStrategy } from './types.ts'
 
 /** One backend's successful contribution to a fused search. */
 export interface WebSearchFusionInput {
@@ -32,6 +32,7 @@ interface FusionEntry {
   snippet?: string
   summary?: string
   readonly foundBy: string[]
+  readonly observations: (SearchExcerpt & { provider: string })[]
   rankScore: number
   bestRank: number
   firstRank: number
@@ -66,6 +67,7 @@ export function fuseSearchResults(
         entry = {
           url,
           foundBy: [],
+          observations: [],
           rankScore: 0,
           bestRank: rank,
           firstRank: rank,
@@ -78,6 +80,12 @@ export function fuseSearchResults(
       }
 
       if (!entry.foundBy.includes(input.id)) entry.foundBy.push(input.id)
+      entry.observations.push({
+        provider: input.id,
+        ...(source.dateLabel === undefined ? {} : { dateLabel: source.dateLabel }),
+        ...(source.publishedAt === undefined ? {} : { publishedAt: source.publishedAt }),
+        ...(source.snippet === undefined ? {} : { snippet: source.snippet }),
+      })
       if (rank < entry.bestRank) entry.bestRank = rank
       if (rank < entry.firstRank
         || (rank === entry.firstRank && providerIndex < entry.firstProvider)) {
@@ -136,6 +144,7 @@ function toSource(entry: FusionEntry): WebSearchSource {
     ...(entry.snippet === undefined ? {} : { snippet: entry.snippet }),
     ...(entry.summary === undefined ? {} : { summary: entry.summary }),
     foundBy: entry.foundBy,
+    observations: entry.observations,
   }
 }
 

@@ -6,7 +6,7 @@
  */
 
 import { HarnessError } from '../../../core/error/index.ts'
-import { isRecord } from '../../../core/util/guards.ts'
+import { dateLabel, isRecord } from '../../../core/util/guards.ts'
 import type { WebSearchProvider, WebSearchRequest, WebSearchResult, WebSearchSource } from '../../../core/web/index.ts'
 
 /** Provider id used in `ctx.web` configuration. */
@@ -131,7 +131,9 @@ export function mapSearchResponse(data: unknown): WebSearchResult {
     if (!isRecord(result) || typeof result.url !== 'string' || result.url.length === 0) continue
     if (seen.has(result.url)) continue
     seen.add(result.url)
+    const date = dateLabel(result.published_date)
     sources.push({
+      ...(date === undefined ? {} : { dateLabel: date, publishedAt: date }),
       url: result.url,
       ...(typeof result.title === 'string' && result.title.length > 0 ? { title: result.title } : {}),
       ...(typeof result.content === 'string' && result.content.length > 0

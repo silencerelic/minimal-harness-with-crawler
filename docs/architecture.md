@@ -7,7 +7,7 @@ and [architecture](https://github.com/deepseek-ai/deepseek-harness/blob/main/doc
 
 ## Everything is a plugin
 
-A running `acd` is a plugin tree composed from `cordis.yml`. There is no
+A running `acd` is a plugin tree composed from `profiles/cordis.yml`. There is no
 privileged runtime tier: the model adapter, tool registry, session log, and the
 agent loop itself are plugins. `src/core/` is the contract-and-service layer in
 the source tree, not an unremovable runtime. Replacing a row replaces the
@@ -21,7 +21,7 @@ key instead of importing a concrete implementation.
 ## Core and plugins
 
 `src/core/` owns the public contracts and the services that implement the
-registries: `llm`, `web`, `crawl`, `fs`, `tools`, `session`, `system-prompt`,
+registries: `llm`, `web`, `crawl`, `timeline`, `fs`, `tools`, `session`, `system-prompt`,
 `agent`, and `agent-loop`. `src/plugins/` owns concrete contributions:
 model, fetch, and filesystem providers under `plugins/providers/`, search
 providers under `plugins/websearch/`, and model-visible tools under
@@ -36,6 +36,7 @@ it needs; core never imports a plugin. Shared implementation helpers such as
 | `ctx.sessions` | `src/core/session` | Append-only `SessionEvent` log; `deriveMessages()` projects model history |
 | `ctx.systemPrompt` | `src/core/system-prompt` | Ordered prompt sections and assembly |
 | `ctx.tools` | `src/core/tools` | Scoped tool registry; guarded execution pipeline |
+| `ctx.timeline` | `src/core/timeline` | [Time ranges, event identity and conditional arithmetic](packages/timeline.md) |
 | `ctx.agents` | `src/core/agent` | `Agent` handle and live registry; `agent/created` |
 | `ctx.agentLoop` | `src/core/agent-loop` | Default turn/step driver |
 | `ctx.llm` | `src/core/llm` | Message/stream vocabulary and `LlmAdapter` seam |
@@ -50,10 +51,11 @@ with a definition, at least one provider, and a consumer.
 
 ```text
 web seam
-  Definition   src/core/web            ctx.web registries + selection + fusion
+  Definition   src/core/web            ctx.web registries + selection + fusion + fetch fallback
   Providers    src/plugins/websearch/deepseek
                src/plugins/websearch/brave
                src/plugins/websearch/tavily
+               src/plugins/websearch/serper
                src/plugins/providers/web-fetch-http
                src/plugins/providers/web-fetch-firecrawl
   Consumer     src/plugins/tools/web   web_search / web_fetch tools
@@ -63,6 +65,7 @@ crawl seam
   Providers    src/core/web (search + fetch) via ctx.web
   Helpers      src/core/extract         rule-based title/text/link/meta extraction
   Consumer     src/plugins/tools/crawl  crawl_topic tool
+  Consumer     src/plugins/tools/timeline  build_timeline and calculate_changes
 
 fs seam
   Definition   src/core/fs              ctx.fs registry
@@ -71,8 +74,7 @@ fs seam
 
 llm seam
   Definition   src/core/llm            ctx.llm adapter registry
-  Providers    src/plugins/providers/deepseek
-               src/plugins/providers/seed
+  Provider     src/plugins/providers/deepseek
   Shared       src/plugins/providers/openai-compatible (transport library)
   Consumer     src/core/agent-loop     streaming requests
 ```
@@ -83,7 +85,11 @@ usable provider the consumer receives a structured error, never a silent
 fallback. For search, an explicit `searchProviders` list selects fused mode:
 the seam fans out with bounded concurrency, dedupes canonical URLs, applies
 `merge` or RRF ordering, and reports per-backend outcomes instead of hiding
-partial failures. Fetch remains single-provider.
+partial failures. An explicit `fetchProviders` list enables ordered fallback.
+Chat and Bench try Firecrawl first and can then use public HTTP for unusable
+responses or transient failures. Request cancellation, invalid URLs and
+target access restrictions end the chain. The web tool layer retains reusable
+observations within the turn and records its model-visible results in the session.
 
 ## Turn flow
 
@@ -138,7 +144,8 @@ topic
   -> rule-generated or request-supplied queries
   -> ctx.web.search per query (bounded concurrency)
   -> canonical seed URLs (dedupe)
-  -> ctx.web.fetch (global concurrency cap, one request at a time per host)
+  -> ctx.web.fetch (global concurrency cap, one request at a time per host;
+                    optional ordered provider fallback, e.g. Firecrawl -> HTTP)
   -> src/core/extract (title, text, links, metadata)
   -> quality gate (minTextChars, verification interstitials -> failure records)
   -> same-site links, up to maxDepth, bounded by maxPages
@@ -177,15 +184,15 @@ unloading `tool-fs` removes the tool and its prompt section together.
 
 | Layer | Status |
 |---|---|
-| Package manifests, tsconfig graph, `cordis.yml` | complete |
+| Package manifests, tsconfig graph, `profiles/cordis.yml` | complete |
 | Service keys, `inject` declarations, `Config` schemas | complete |
 | Type vocabulary (messages, streams, tools, web, fs, session events) | complete |
 | Sessions | in-memory append/derive; app-level JSONL chat history and replay, no service-level persistence/fork |
-| Tools | registry + validation + pipeline; `read`, `web_search`, `web_fetch`, `crawl_topic` |
+| Tools | registry + validation + pipeline; `read`, `web_search`, `web_fetch`, `crawl_topic`, `build_timeline`, `calculate_changes` |
 | Providers | DeepSeek chat (SSE), DeepSeek native search, HTTP fetch, local fs |
 | Crawl | bounded topic crawl, same-site depth 1, rule extraction, JSONL provenance; no robots/retry policy yet |
 | Turn loop | one turn at a time, `maxSteps` bound, cooperative `AbortSignal` cancellation, no retry policy |
-| CLI | `cordis.yml` and additive preset loading, full-screen TUI, line REPL fallback, JSONL chat history, and one-shot headless turns |
+| CLI | `profiles/cordis.yml` and additive preset loading, full-screen TUI, line REPL fallback, JSONL chat history, and one-shot headless turns |
 | Tests (`tests/`) | behavior suites for every layer, offline and credential-free |
 
 When changing a layer, preserve the declared contracts. If a contract must
@@ -196,7 +203,7 @@ change, update `docs/architecture.md` and `README.md` in the same change.
 - Event extraction and causal-attribution layers above the JSONL crawl asset.
 - Per-agent scoped registration (`ctx.agent.ctx`) for subagents and presets.
 - Session persistence in the service and fork/resume semantics.
-- `profile` / `bundle` patch layers above `cordis.yml`.
+- `profile` / `bundle` patch layers above `profiles/cordis.yml`.
 - Tool presentation metadata for UIs.
 - Approval and sandbox policy events for filesystem writes and shell access.
 - Retry/backoff for model and provider calls.

@@ -48,7 +48,7 @@ export function apply(ctx: Context): void {
 ```
 
 `inject` 把“先挂载谁”变成依赖声明。上例保证抓取器启动前 web 接缝与定时器
-服务已存在；`cordis.yml` 里的行序不会影响激活顺序。
+服务已存在；`profiles/cordis.yml` 里的行序不会影响激活顺序。
 
 ---
 
@@ -100,7 +100,7 @@ export default Crawler
 ```
 
 `Service` 构造函数认领 `ctx.crawler`；`Config` 用 schemastery 声明部署参数，
-`cordis.yml` 里的值会先经过校验再传入。`import type {}` 不引入运行时代码，
+`profiles/cordis.yml` 里的值会先经过校验再传入。`import type {}` 不引入运行时代码，
 只为了让定时器与 web 的类型扩展进入本次编译。
 
 ---
@@ -361,20 +361,22 @@ ctx.effect(() => ctx.systemPrompt.section({
   name: '@deepseek-ai/cordis-plugin-timer'
 
 - id: crawl
-  name: './lib/core/crawl/index.js'
+  name: '#core/crawl'
   config:
     concurrency: 8
     intervalMs: 30000
     timeoutMs: 10000
 
 - id: tool-crawl
-  name: './lib/plugins/tools/crawl/index.js'
+  name: '#plugin/tool-crawl'
   config:
     maxUrls: 8
     maxChars: 2000
 ```
 
-相对路径按**配置文件所在目录**解析，所以 `./lib/...` 指向构建产物。`inject`
+仓库内的 profile 用 `package.json` 的 `imports` 逻辑名引用构建产物，所以移动
+插件实现只需要改 `imports` 的 target，profile 不变；修改包名也不会影响 profile。
+`mount.ts` 仍接受相对路径（按配置文件所在目录解析）、绝对路径和裸包名。`inject`
 决定激活顺序；行序只影响阅读。改完执行 `pnpm build`，再运行：
 
 ```sh
@@ -446,7 +448,7 @@ test('crawl respects the configured concurrency', async () => {
 | turn/step 驱动 | [src/core/agent-loop/index.ts](../src/core/agent-loop/index.ts) |
 | 有界并发主题爬取 + JSONL | [src/core/crawl/index.ts](../src/core/crawl/index.ts) |
 | 规则正文/链接抽取 | [src/core/extract/index.ts](../src/core/extract/index.ts) |
-| 插件树装配 | [cordis.yml](../cordis.yml) |
+| 插件树装配 | [profiles/cordis.yml](../profiles/cordis.yml) |
 
 M-001 已按同一约定实现：`src/core/crawl` 只通过 `ctx.web` 做 I/O，
 `src/core/extract` 保持纯函数，`src/plugins/tools/crawl` 只负责模型可见的

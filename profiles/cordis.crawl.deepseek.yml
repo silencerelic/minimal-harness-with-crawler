@@ -1,32 +1,32 @@
 # Model-free crawl profile backed by DeepSeek web search.
 #
-# Used by `acd crawl --config cordis.crawl.deepseek.yml <topic>`. The model
+# Used by `acd crawl --config profiles/cordis.crawl.deepseek.yml <topic>`. The model
 # adapter, session log, agent loop, and model-visible tools stay unmounted, but
 # search itself calls DeepSeek's Anthropic-compatible web_search endpoint, so
 # it consumes DeepSeek quota. Requires DEEPSEEK_API_KEY; no Brave credential.
 
 - id: web
-  name: './lib/core/web/index.js'
+  name: '#core/web'
   config:
     searchProvider: deepseek
     fetchProvider: http
 
 - id: web-search-deepseek
-  name: './lib/plugins/websearch/deepseek/index.js'
+  name: '#plugin/web-search-deepseek'
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseURL: https://api.deepseek.com/anthropic/v1
-    model: deepseek-v4-flash
+    model: deepseek-v4.1-flash
     maxUses: 5
 
 - id: web-fetch-http
-  name: './lib/plugins/providers/web-fetch-http/index.js'
+  name: '#plugin/web-fetch-http'
   config:
     timeoutMs: 30000
     maxBodyChars: 100000
 
 - id: crawl
-  name: './lib/core/crawl/index.js'
+  name: '#core/crawl'
   config:
     outputDir: data
     concurrency: 4

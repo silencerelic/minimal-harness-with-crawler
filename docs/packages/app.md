@@ -7,12 +7,20 @@ topic crawl.
 **Role:** application boot. **Status:** implemented.
 
 The launcher is split by responsibility: `args.ts` owns the command-line
-contract, `mount.ts` resolves and activates profile rows,
-`conversation.ts` owns the session, agent, turn, cancellation, reset, and history
-replay state, `history.ts` persists chat JSONL files, `presets.ts` resolves
-optional preset ids to complete profile files, `repl.ts` is the line-oriented UI,
-`tui/` is the full-screen UI, `transcript.ts` renders committed events and crawl
-results, and `index.ts` wires the run mode.
+contract, `mount.ts` resolves and activates profile rows, `conversation.ts` owns
+the session, agent, turn, cancellation, reset, and history replay state,
+`history.ts` persists chat JSONL files, `presets.ts` resolves optional preset ids
+to complete profile files, `repl.ts` is the line-oriented UI, `tui/` is the
+full-screen UI, `transcript.ts` renders committed events and crawl results, and
+`index.ts` wires the run mode.
+
+Repository profiles reference plugins by their `package.json` `imports` logical
+name (for example `#plugin/web-search-tavily`), so moving an implementation only
+changes the mapped target, not the profile, and renaming the package does not
+break profiles. Relative, absolute, and bare package specifiers remain supported
+for external profiles and third-party plugins. `mountTree()` also accepts row-id
+config overrides for runtime credentials; `acd-bench` uses this instead of
+writing a key into a profile file.
 
 `tui/state.ts` is a pure projection from session events to transcript entries and
 input state. `tui/render.ts` is a pure ANSI frame renderer with terminal-width
@@ -22,14 +30,24 @@ screen, resize handling, key mapping, and the short Q-bounce animation. Both
 layers are testable without a TTY; injected streams drive the integration tests.
 
 Argument parsing accepts `--config`, `--preset`, `--list-presets`, `--prompt`,
-`--plain`, positional text, the `crawl` subcommand, `--site`, `--max-pages`, and
-`--help`. `--preset` and `--config` are mutually exclusive; without `--preset`
-the existing default paths and behavior are unchanged. `--list-presets` prints
+`--image`, `--plain`, positional text, the `crawl` subcommand, `--site`,
+`--max-pages`, and `--help`. `--image` attaches one local PNG/JPEG/WebP/GIF to a
+one-shot prompt; `image.ts` validates the magic bytes and the 10 MB limit, then
+converts the file to an `ImageBlock`. `--image` requires prompt text and cannot
+be combined with `crawl` or interactive mode. The full-screen TUI also accepts
+dropped image paths (a terminal paste) and `/image <path>`; it shows
+pending attachments as chips above the input, removes the last one on Backspace
+when the input is empty, and sends them with the next prompt. The image is part
+of the recorded user message and appears as `[图片: 文件名]` in transcripts. The
+selected model provider must opt in with `images: true` and use a vision-capable
+model.
+`--preset` and `--config` are mutually exclusive; without `--preset` the existing
+default paths and behavior are unchanged. `--list-presets` prints
 `presets/index.yml` entries and exits before mounting a Context. Presets are
 complete profiles; there is no inheritance or patch layer. Agent mode defaults to
-`cordis.yml`; `acd crawl <topic>` defaults to `cordis.crawl.yml` (Brave search)
+`profiles/cordis.yml`; `acd crawl <topic>` defaults to `profiles/cordis.crawl.yml` (Brave search)
 and calls `ctx.crawl.run()` directly, without a model adapter, session, or agent
-loop. `--config cordis.crawl.deepseek.yml` swaps in DeepSeek web search for
+loop. `--config profiles/cordis.crawl.deepseek.yml` swaps in DeepSeek web search for
 deployments that have only `DEEPSEEK_API_KEY`; search still consumes DeepSeek
 quota.
 
@@ -46,8 +64,9 @@ Ctrl+C on an empty input. It uses the alternate screen and raw mode, restores th
 terminal on exit or signal, and re-renders on resize. Input is single-line.
 
 Both UIs expose `/provider`, `/provider search <id>[,<id>...]`, and
-`/provider fetch <id>` through `src/app/providers.ts`. A comma-separated search
-list switches `ctx.web` into fused mode for subsequent calls. The command lists
+`/provider fetch <id>[,<id>...]` through `src/app/providers.ts`. A comma-separated
+search list switches `ctx.web` into fused mode for subsequent calls; a
+comma-separated fetch list switches it into an ordered fallback chain. The command lists
 the mounted providers and switches at runtime; no plugin tree is reloaded and
 unavailable or duplicate provider ids are rejected with a structured error.
 
@@ -85,5 +104,11 @@ document cap for that run (1–500).
 Config errors fail before any plugin loads. After mounting, a profile that lacks
 the services the selected mode needs fails with `CLI_MISSING_SERVICE` instead of
 a downstream `undefined` access.
+
+`bench.ts` / `bin/acd-bench.js` is the separate Harness-Bench entry. It accepts
+the fixed `--baseurl` / `--key` / `prompt` contract, downloads prompt attachment
+links, mounts `profiles/cordis.yml` with a runtime model override, writes a
+trace, and prints one submission JSON object. See
+[bench.md](bench.md) for the prompt, submission, and trace contracts.
 
 Reserved for later: profile/patch layers and readiness.

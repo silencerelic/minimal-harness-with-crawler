@@ -50,11 +50,9 @@ test('interactive REPL keeps one session across turns and resets on /clear', asy
 
   const dir = await mkdtemp(join(tmpdir(), 'acd-repl-'))
   const configPath = join(dir, 'cordis.yml')
-  const source = await readFile(new URL('../cordis.yml', import.meta.url), 'utf8')
-  const libPath = new URL('../lib/', import.meta.url).pathname
+  const source = await readFile(new URL('../profiles/cordis.yml', import.meta.url), 'utf8')
   const patched = source
     .replace('baseURL: https://api.deepseek.com\n', `baseURL: ${base}\n`)
-    .replaceAll("'./lib/", `'${libPath}`)
   assert.notEqual(patched, source, 'the profile must contain the model base URL')
   await writeFile(configPath, patched, 'utf8')
 
@@ -85,7 +83,7 @@ test('interactive REPL keeps one session across turns and resets on /clear', asy
     assert.match(rendered, /回复3/)
     assert.match(rendered, /已清空会话。/)
     assert.equal(rendered.match(/本轮完成/g)?.length, 3)
-    assert.match(rendered, /deepseek\/deepseek-chat · 就绪 · 待处理 0/)
+    assert.match(rendered, /deepseek\/deepseek-flash · 就绪 · 待处理 0/)
   } finally {
     await ctx.fiber.dispose()
     await rm(dir, { recursive: true, force: true })
@@ -114,11 +112,9 @@ test('Ctrl+C cancels the active turn and returns to the prompt', async () => {
 
   const dir = await mkdtemp(join(tmpdir(), 'acd-repl-cancel-'))
   const configPath = join(dir, 'cordis.yml')
-  const source = await readFile(new URL('../cordis.yml', import.meta.url), 'utf8')
-  const libPath = new URL('../lib/', import.meta.url).pathname
+  const source = await readFile(new URL('../profiles/cordis.yml', import.meta.url), 'utf8')
   const patched = source
     .replace('baseURL: https://api.deepseek.com\n', `baseURL: ${base}\n`)
-    .replaceAll("'./lib/", `'${libPath}`)
   await writeFile(configPath, patched, 'utf8')
 
   process.env.DEEPSEEK_API_KEY = 'test-key'
@@ -183,10 +179,9 @@ test('the line REPL lists and opens saved history', async () => {
   const saved = await store.list()
   assert.equal(saved.length, 1)
 
-  const libPath = new URL('../lib/', import.meta.url).pathname
   const configPath = join(dir, 'cordis.yml')
-  const source = await readFile(new URL('../cordis.yml', import.meta.url), 'utf8')
-  await writeFile(configPath, source.replaceAll("'./lib/", `'${libPath}`), 'utf8')
+  const source = await readFile(new URL('../profiles/cordis.yml', import.meta.url), 'utf8')
+  await writeFile(configPath, source, 'utf8')
   process.env.DEEPSEEK_API_KEY = 'test-key'
   const ctx = new Context()
   const input = new PassThrough()

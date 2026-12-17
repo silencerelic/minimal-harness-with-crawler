@@ -1,19 +1,20 @@
 # Crawl profile with DeepSeek search and Firecrawl scraping.
 #
-# Used by `acd crawl --config cordis.crawl.firecrawl.yml <topic>`. Search
+# Used by `acd crawl --config profiles/cordis.crawl.firecrawl.yml <topic>`. Search
 # consumes DEEPSEEK_API_KEY; scraping goes through Firecrawl, which handles
 # JS-rendered and anti-bot pages. FIRECRAWL_API_KEY is optional: without it
 # Firecrawl applies its anonymous rate limit. The crawl service still owns
-# dedupe, same-site following, extraction, and JSONL provenance.
+# dedupe, same-site following, extraction, and JSONL provenance. For an
+# opt-in HTTP fallback use the `crawl.fallback` preset.
 
 - id: web
-  name: './lib/core/web/index.js'
+  name: '#core/web'
   config:
     searchProvider: deepseek
     fetchProvider: firecrawl
 
 - id: web-search-deepseek
-  name: './lib/plugins/websearch/deepseek/index.js'
+  name: '#plugin/web-search-deepseek'
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
     baseURL: https://api.deepseek.com/anthropic/v1
@@ -21,7 +22,7 @@
     maxUses: 5
 
 - id: web-fetch-firecrawl
-  name: './lib/plugins/providers/web-fetch-firecrawl/index.js'
+  name: '#plugin/web-fetch-firecrawl'
   config:
     apiKeyEnv: FIRECRAWL_API_KEY
     baseURL: https://api.firecrawl.dev/v2
@@ -32,7 +33,7 @@
     maxAgeMs: 0
 
 - id: crawl
-  name: './lib/core/crawl/index.js'
+  name: '#core/crawl'
   config:
     outputDir: data
     concurrency: 4

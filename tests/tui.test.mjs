@@ -17,6 +17,9 @@ import { mountTree } from '../lib/app/mount.js'
 
 process.env.TAVILY_API_KEY ??= 'test-key'
 
+const PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlC8AAAAASUVORK5CYII='
+
 async function waitFor(predicate, timeoutMs = 3_000) {
   const started = Date.now()
   while (!predicate()) {
@@ -25,14 +28,14 @@ async function waitFor(predicate, timeoutMs = 3_000) {
   }
 }
 
-async function profile(base) {
+async function profile(base, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'acd-tui-'))
   const configPath = join(dir, 'cordis.yml')
-  const source = await readFile(new URL('../cordis.yml', import.meta.url), 'utf8')
-  const libPath = new URL('../lib/', import.meta.url).pathname
-  const patched = source
-    .replace('baseURL: https://api.deepseek.com\n', `baseURL: ${base}\n`)
-    .replaceAll("'./lib/", `'${libPath}`)
+  const source = await readFile(new URL('../profiles/cordis.yml', import.meta.url), 'utf8')
+  const withImages = options.images === true && !/^\s*images:\s*true\s*$/m.test(source)
+    ? source.replace('model: deepseek-flash\n', 'model: deepseek-flash\n    images: true\n')
+    : source
+  const patched = withImages.replace('baseURL: https://api.deepseek.com\n', `baseURL: ${base}\n`)
   await writeFile(configPath, patched, 'utf8')
   return { dir, configPath }
 }
@@ -202,6 +205,63 @@ test('Ctrl+C cancels an active TUI turn and keeps the prompt available', async (
     assert.equal(await running, 0)
     assert.equal(requests.length, 1)
     assert.match(rendered(), /正在取消/)
+  } finally {
+    input.end()
+    server.closeAllConnections()
+    await ctx.fiber.dispose()
+    await rm(dir, { recursive: true, force: true })
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('TUI attaches a dropped image, previews it, and sends it with the prompt', async () => {
+  const requests = []
+  const server = createServer((request, response) => {
+    const chunks = []
+    request.on('data', (chunk) => chunks.push(chunk))
+    request.on('end', () => {
+      requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.write('data: {"choices":[{"delta":{"content":"图片已收到"}}]}\n\n')
+      response.write('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
+      response.end('data: [DONE]\n\n')
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const { dir, configPath } = await profile(base, { images: true })
+  const imagePath = join(dir, 'photo.png')
+  await writeFile(imagePath, Buffer.from(PNG_BASE64, 'base64'))
+
+  process.env.DEEPSEEK_API_KEY = 'test-key'
+  const ctx = new Context()
+  const { input, output, rendered } = tty()
+
+  try {
+    await mountTree(ctx, configPath)
+    const running = runTui(ctx, {
+      input,
+      output,
+      interactive: true,
+      width: 100,
+      height: 30,
+      historyDir: join(dir, 'history'),
+    })
+    input.write(imagePath)
+    await waitFor(() => rendered().includes('已附加 1 张图片') && rendered().includes('photo.png'))
+    input.write('描述这张图\r')
+    await waitFor(() => rendered().includes('图片已收到'))
+    await waitFor(() => rendered().includes('本轮完成'))
+    input.write('/exit\r')
+    assert.equal(await running, 0)
+
+    assert.equal(requests.length, 1)
+    const message = requests[0].messages.at(-1)
+    assert.equal(message.role, 'user')
+    assert.deepEqual(message.content, [
+      { type: 'text', text: '描述这张图' },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG_BASE64}` } },
+    ])
   } finally {
     input.end()
     server.closeAllConnections()

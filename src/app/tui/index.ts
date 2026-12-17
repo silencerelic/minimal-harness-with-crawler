@@ -11,6 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { isRecord } from '../../core/util/guards.ts'
 import { ConversationController } from '../conversation.ts'
 import { HistoryStore } from '../history.ts'
+import { extractImagePaths } from '../image.ts'
 import { handleProviderCommand } from '../providers.ts'
 import { inputCursorPosition, renderFrame } from './render.ts'
 import {
@@ -18,8 +19,10 @@ import {
   applyConversationState,
   applySessionEvent,
   applyTurnOutcome,
+  attachImage,
   backspaceInput,
   clearInput,
+  clearText,
   closeHistory,
   createTuiState,
   deleteInput,
@@ -30,6 +33,7 @@ import {
   moveCursor,
   openHistory,
   rememberInput,
+  removeLastAttachment,
   scrollBy,
   setBounce,
   setCursor,
@@ -70,9 +74,11 @@ const HELP_TEXT = [
   '/clear   清空当前会话，开始新会话',
   '/provider 查看或切换搜索/抓取 provider',
   '/provider search <id>[,<id>...]  切换搜索 provider（逗号分隔为融合）',
-  '/provider fetch <id>   切换抓取 provider',
+  '/provider fetch <id>[,<id>...]   切换抓取 provider（逗号分隔为顺序降级）',
+  '/image <path>  附加一张本地图片（也可直接拖入图片路径）',
   '/exit   退出（空闲时也可使用 Ctrl+C 或 Ctrl+D）',
   '↑/↓ 滚动聊天记录，PgUp/PgDn 翻页，Ctrl+↑/↓ 浏览输入历史。',
+  '附件会显示在输入框上方；Backspace 在空输入时移除最后一张。',
   '执行中按 Ctrl+C 或 Esc 取消当前轮，不退出。',
 ].join('\n')
 
@@ -92,6 +98,7 @@ export async function runTui(ctx: Context, options: TuiOptions = {}): Promise<nu
   let state: TuiState = createTuiState(conversation.snapshot)
   let closed = false
   let bounceTimer: NodeJS.Timeout | undefined
+  let attachTimer: NodeJS.Timeout | undefined
   let scheduled = false
   let resolveDone: (code: number) => void = () => {}
   const done = new Promise<number>((resolve) => { resolveDone = resolve })
@@ -139,6 +146,48 @@ export async function runTui(ctx: Context, options: TuiOptions = {}): Promise<nu
   const update = (change: (current: TuiState) => TuiState): void => {
     state = change(state)
     scheduleDraw()
+    scheduleAttachProbe()
+  }
+
+  function scheduleAttachProbe(): void {
+    if (attachTimer !== undefined) {
+      clearTimeout(attachTimer)
+      attachTimer = undefined
+    }
+    if (state.mode !== 'chat' || state.status !== 'idle') return
+    const candidate = state.input
+    const trimmed = candidate.trim()
+    if (/^\/image\b/i.test(trimmed)) return
+    const quoted = trimmed.length >= 2
+      && (trimmed[0] === "'" || trimmed[0] === '"')
+      && trimmed.at(-1) === trimmed[0]
+    const path = quoted ? trimmed.slice(1, -1) : trimmed
+    if (!/\.(?:png|jpe?g|webp|gif)$/i.test(path)) return
+    if (!quoted && /\s/.test(path)) return
+    attachTimer = setTimeout(() => {
+      attachTimer = undefined
+      if (state.mode !== 'chat' || state.status !== 'idle' || state.input !== candidate) return
+      void probeAttachments(candidate)
+    }, 120)
+  }
+
+  async function probeAttachments(raw: string): Promise<void> {
+    const extracted = await extractImagePaths(raw)
+    if (extracted.images.length === 0) return
+    if (state.mode !== 'chat' || state.status !== 'idle' || state.input !== raw) return
+    const remaining = extracted.text
+    update((current) => appendNotice({
+      ...current,
+      input: remaining,
+      cursor: Array.from(remaining).length,
+      attachments: [...current.attachments, ...extracted.images],
+    }, attachmentNotice(extracted.images.length, remaining.trim().length > 0), 'ok'))
+  }
+
+  function attachmentNotice(count: number, hasText: boolean): string {
+    return hasText
+      ? `已附加 ${count} 张图片；按 Enter 发送。Backspace 移除最后一张。`
+      : `已附加 ${count} 张图片；输入提示词后按 Enter 发送。Backspace 移除最后一张。`
   }
 
   history.onError = (error: unknown) => {
@@ -166,6 +215,10 @@ export async function runTui(ctx: Context, options: TuiOptions = {}): Promise<nu
 
   const cleanup = (): void => {
     stopBounce()
+    if (attachTimer !== undefined) {
+      clearTimeout(attachTimer)
+      attachTimer = undefined
+    }
     input.removeListener('keypress', onKey)
     input.removeListener('end', onEnd)
     process.stdout.removeListener('resize', onResize)
@@ -228,15 +281,54 @@ export async function runTui(ctx: Context, options: TuiOptions = {}): Promise<nu
   }
 
   const submit = (raw: string): void => {
+    void submitAsync(raw)
+  }
+
+  async function submitAsync(raw: string): Promise<void> {
+    if (state.status !== 'idle') return
     const text = raw.trim()
-    if (text.length === 0 || state.status !== 'idle') return
+    if (text.length === 0 && state.attachments.length === 0) return
+
+    if (text === '/image' || text.startsWith('/image ')) {
+      const path = text.slice('/image'.length).trim()
+      if (path.length === 0) {
+        update((current) => appendNotice(clearText(current), '用法：/image <path>', 'warn'))
+        return
+      }
+      const extracted = await extractImagePaths(path)
+      if (extracted.images.length === 0) {
+        update((current) => appendNotice(clearText(current), `无法读取图片：${path}`, 'error'))
+        return
+      }
+      update((current) => {
+        let next = clearText(current)
+        for (const image of extracted.images) next = attachImage(next, image)
+        return appendNotice(next, attachmentNotice(extracted.images.length, false), 'ok')
+      })
+      return
+    }
+
+    if (text.length > 0) {
+      const extracted = await extractImagePaths(text)
+      if (extracted.images.length > 0) {
+        if (state.status !== 'idle') return
+        const remaining = extracted.text
+        update((current) => appendNotice({
+          ...current,
+          input: remaining,
+          cursor: Array.from(remaining).length,
+          attachments: [...current.attachments, ...extracted.images],
+        }, attachmentNotice(extracted.images.length, remaining.trim().length > 0), 'ok'))
+        return
+      }
+    }
 
     if (text === '/exit' || text === '/quit') {
       exit(0)
       return
     }
     if (text === '/help') {
-      update((current) => appendNotice(clearInput(rememberInput(current, text)), HELP_TEXT, 'info'))
+      update((current) => appendNotice(clearText(rememberInput(current, text)), HELP_TEXT, 'info'))
       return
     }
     if (text === '/history') {
@@ -260,23 +352,24 @@ export async function runTui(ctx: Context, options: TuiOptions = {}): Promise<nu
     if (text === '/provider' || text.startsWith('/provider ')) {
       try {
         update((current) => appendNotice(
-          clearInput(current),
+          clearText(current),
           handleProviderCommand(ctx, text.slice('/provider'.length)),
           'info',
         ))
       } catch (error) {
-        update((current) => appendNotice(clearInput(current), `[错误] ${errorText(error)}`, 'error'))
+        update((current) => appendNotice(clearText(current), `[错误] ${errorText(error)}`, 'error'))
       }
       return
     }
     if (text.startsWith('/')) {
-      update((current) => appendNotice(clearInput(current), `未知命令：${text}。输入 /help 查看可用命令。`, 'warn'))
+      update((current) => appendNotice(clearText(current), `未知命令：${text}。输入 /help 查看可用命令。`, 'warn'))
       return
     }
 
+    const images = state.attachments
     update((current) => ({ ...clearInput(rememberInput(current, text)), scroll: 0 }))
     startBounce()
-    void conversation.send(text)
+    void conversation.send(text, images)
       .then((outcome) => update((current) => applyTurnOutcome(current, outcome)))
       .catch((error: unknown) => update((current) => appendNotice(current, `[错误] ${errorText(error)}`, 'error')))
   }
@@ -363,7 +456,11 @@ export async function runTui(ctx: Context, options: TuiOptions = {}): Promise<nu
       return
     }
     if (key.name === 'backspace') {
-      update(backspaceInput)
+      if (state.input.length === 0 && state.attachments.length > 0) {
+        update(removeLastAttachment)
+      } else {
+        update(backspaceInput)
+      }
       return
     }
     if (key.name === 'delete') {

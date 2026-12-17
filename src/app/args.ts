@@ -12,6 +12,8 @@ export interface CliOptions {
   readonly configPath: string
   /** One-shot task text, when supplied. */
   readonly prompt?: string
+  /** Local image attached to a one-shot prompt, when supplied. */
+  readonly image?: string
   /** Topic for the model-free crawl command, when supplied. */
   readonly crawl?: string
   /** Host restriction for the model-free crawl command. */
@@ -29,10 +31,10 @@ export interface CliOptions {
 }
 
 /** Default config file for agent turns, resolved against the process cwd. */
-export const DEFAULT_CONFIG_PATH = 'cordis.yml'
+export const DEFAULT_CONFIG_PATH = 'profiles/cordis.yml'
 
 /** Default config file for the direct crawl command. */
-export const DEFAULT_CRAWL_CONFIG_PATH = 'cordis.crawl.yml'
+export const DEFAULT_CRAWL_CONFIG_PATH = 'profiles/cordis.crawl.yml'
 
 /** First argument that selects the model-free crawl command. */
 export const CRAWL_COMMAND = 'crawl'
@@ -50,6 +52,7 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   let preset: string | undefined
   let listPresets = false
   let configGiven = false
+  let image: string | undefined
   let site: string | undefined
   let maxPages: number | undefined
   const positionals: string[] = []
@@ -87,6 +90,20 @@ export function parseArgs(argv: readonly string[]): CliOptions {
           throw new HarnessError('--prompt requires text', 'CLI_INVALID_ARGS')
         }
         positionals.push(value)
+        break
+      }
+      case '--image': {
+        if (crawlMode) {
+          throw new HarnessError('--image is only valid in agent mode', 'CLI_INVALID_ARGS')
+        }
+        const value = argv[++index]
+        if (value === undefined || value.trim().length === 0) {
+          throw new HarnessError('--image requires a file path', 'CLI_INVALID_ARGS')
+        }
+        if (image !== undefined) {
+          throw new HarnessError('--image may be given at most once', 'CLI_INVALID_ARGS')
+        }
+        image = value
         break
       }
       case '--site': {
@@ -137,9 +154,16 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   }
 
   const text = positionals.length > 0 ? positionals.join(' ') : undefined
+  if (image !== undefined && text === undefined && !help && !listPresets) {
+    throw new HarnessError(
+      '--image requires a prompt; use --prompt <text> or positional text',
+      'CLI_INVALID_ARGS',
+    )
+  }
   const options: CliOptions = {
     ...(preset === undefined ? {} : { preset }),
     ...(listPresets ? { listPresets: true } : {}),
+    ...(image === undefined ? {} : { image }),
     configPath,
     ...(plain ? { plain: true } : {}),
     ...(help ? { help: true } : {}),
@@ -164,6 +188,7 @@ export function printUsage(): void {
     'Options:',
     `  --config <path>  Cordis config file (default: ${DEFAULT_CONFIG_PATH}; crawl: ${DEFAULT_CRAWL_CONFIG_PATH})`,
     '  --prompt <text>  One-shot task text; omit to start an interactive conversation',
+    '  --image <path>   Attach one image to a one-shot prompt (PNG/JPEG/WebP/GIF)',
     '  --plain          Use the line REPL instead of the full-screen TUI',
     '  --site <host>    Restrict the crawl to a host and its subdomains',
     '  --max-pages <n>  Override the crawl document cap (1-500)',
@@ -171,9 +196,9 @@ export function printUsage(): void {
     '',
     'Environment:',
     '  DEEPSEEK_API_KEY     Credential for the DeepSeek model and search profile',
-    '  ARK_API_KEY          Credential for the Seed (Doubao) model provider',
     '  TAVILY_API_KEY       Credential for the Tavily search provider',
     '  BRAVE_SEARCH_API_KEY Credential for the Brave search provider',
+    '  SERPER_API_KEY       Credential for the Serper search provider',
     '  FIRECRAWL_API_KEY    Optional credential for the Firecrawl fetch provider',
   ].join('\n'))
 }

@@ -18,6 +18,8 @@ import ToolsService from '../lib/core/tools/index.js'
 import AgentRegistry from '../lib/core/agent/index.js'
 import AgentLoop from '../lib/core/agent-loop/index.js'
 import WebRuntime from '../lib/core/web/index.js'
+import TimelineService from '#core/timeline'
+import * as toolTimeline from '#plugin/tool-timeline'
 import CrawlService from '../lib/core/crawl/index.js'
 import FileSystem from '../lib/core/fs/index.js'
 import * as llmDeepseek from '../lib/plugins/providers/deepseek/index.js'
@@ -28,7 +30,7 @@ import * as toolCrawl from '../lib/plugins/tools/crawl/index.js'
 import * as fsLocal from '../lib/plugins/providers/fs-local/index.js'
 import * as toolFs from '../lib/plugins/tools/fs/index.js'
 
-const SERVICE_KEYS = ['llm', 'sessions', 'systemPrompt', 'tools', 'agents', 'agentLoop', 'web', 'crawl', 'fs']
+const SERVICE_KEYS = ['llm', 'sessions', 'systemPrompt', 'tools', 'agents', 'agentLoop', 'web', 'crawl', 'fs', 'timeline']
 
 process.env.DEEPSEEK_API_KEY ??= 'test-key'
 process.env.TAVILY_API_KEY ??= 'test-key'
@@ -44,6 +46,8 @@ async function mountTree() {
     AgentLoop,
     WebRuntime,
     CrawlService,
+    TimelineService,
+    toolTimeline,
     FileSystem,
     llmDeepseek,
     webSearchTavily,
@@ -72,11 +76,12 @@ test('the mounted tree registers the model-visible tools and prompt guidance', a
   const ctx = await mountTree()
   try {
     const names = ctx.tools.schemas().map((schema) => schema.name).sort()
-    assert.deepEqual(names, ['crawl_topic', 'read', 'web_fetch', 'web_search'])
+    assert.deepEqual(names, ['build_timeline', 'calculate_changes', 'crawl_topic', 'read', 'web_fetch', 'web_search'])
 
     const prompt = ctx.systemPrompt.assemble()
     assert.match(prompt, /You are a helpful assistant/)
     assert.match(prompt, /web_search/)
+    assert.match(prompt, /Search result dates describe the source observation or provider label/)
     assert.match(prompt, /web_fetch/)
     assert.match(prompt, /read/)
     assert.match(prompt, /crawl_topic/)

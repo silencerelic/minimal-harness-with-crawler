@@ -78,6 +78,9 @@ function printDocument(record, index, full) {
   console.log(`    来源：${record.siteName || hostname(record.url)}`)
   if (record.publishedAt !== undefined) console.log(`    发布：${record.publishedAt}`)
   console.log(`    抓取：${formatTime(record.fetchedAt)}`)
+  if (typeof record.fetchedBy === 'string' && record.fetchedBy.length > 0) {
+    console.log(`    抓取来源：${record.fetchedBy}`)
+  }
   if (Array.isArray(record.discoveredBy) && record.discoveredBy.length > 0) {
     console.log(`    发现来源：${record.discoveredBy.join(', ')}`)
   }

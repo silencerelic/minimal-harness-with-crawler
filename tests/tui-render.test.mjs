@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import {
   applySessionEvent,
   appendNotice,
+  attachImage,
   createTuiState,
   insertInput,
   openHistory,
@@ -99,6 +100,80 @@ test('color frames emit ANSI while plain frames do not', () => {
   assert.doesNotMatch(plain, /\u001b\[/)
 })
 
+test('assistant replies render as a framed card with light Markdown', () => {
+  let state = createTuiState(snapshot)
+  state = applySessionEvent(state, {
+    type: 'assistant/message',
+    seq: 1,
+    message: {
+      id: 'a-md',
+      role: 'assistant',
+      source: { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' },
+      content: [{
+        type: 'text',
+        text: '## 抓取计划\n- **第一步**：搜索\n- 第二步：跟进\n\n> 预计 10 页',
+      }],
+    },
+  })
+  const frame = renderFrame(state, { width: 90, height: 30, color: false })
+  assert.match(frame, /╭─ ● 助手/)
+  assert.match(frame, /▌ 抓取计划/)
+  assert.match(frame, /• 第一步：搜索/)
+  assert.match(frame, /▏ 预计 10 页/)
+  assert.doesNotMatch(frame, /\*\*/)
+  for (const line of frame.split('\n')) assert.ok(displayWidth(line) <= 90)
+})
+
+test('crawl_topic results render as aligned fields and a source list', () => {
+  const text = [
+    'Crawled 12 page(s) for "gta6".',
+    'Dataset: data/crawl/gta6.jsonl',
+    'Queries: gta6 最新消息 | GTA VI release',
+    'Failures: 1',
+    '',
+    'Sources:',
+    '1. GTA 6 release date',
+    '   https://www.rockstargames.com/VI/news',
+    '2. GTA VI: everything we know',
+    '   https://www.ign.com/articles/gta-6',
+  ].join('\n')
+  let state = createTuiState(snapshot)
+  state = applySessionEvent(state, {
+    type: 'tool/call',
+    seq: 2,
+    callId: 'call-crawl',
+    name: 'crawl_topic',
+    args: { topic: 'gta6' },
+  })
+  state = applySessionEvent(state, {
+    type: 'tool/result',
+    seq: 3,
+    message: {
+      id: 't-crawl',
+      role: 'tool',
+      toolCallId: 'call-crawl',
+      source: { kind: 'tool', callId: 'call-crawl' },
+      content: [{ type: 'text', text }],
+      isError: false,
+    },
+  })
+  const frame = renderFrame(state, { width: 90, height: 34, color: false })
+  assert.match(frame, /╭─ ● crawl_topic · gta6/)
+  assert.match(frame, /页面\s+12 页/)
+  assert.match(frame, /查询\s+gta6 最新消息 \| GTA VI release/)
+  assert.match(frame, /失败\s+1/)
+  assert.match(frame, /数据集\s+data\/crawl\/gta6\.jsonl/)
+  assert.match(frame, /来源 · 2/)
+  assert.match(frame, /1\. GTA 6 release date/)
+  assert.match(frame, /https:\/\/www\.ign\.com\/articles\/gta-6/)
+  for (const line of frame.split('\n')) assert.ok(displayWidth(line) <= 90)
+
+  const narrow = renderFrame(state, { width: 60, height: 40, color: false })
+  for (const line of narrow.split('\n')) {
+    assert.ok(displayWidth(line) <= 60, `line too wide: ${displayWidth(line)} ${JSON.stringify(line)}`)
+  }
+})
+
 test('tool output is sanitized before rendering', () => {
   let state = createTuiState(snapshot)
   state = applySessionEvent(state, callEvent)
@@ -126,6 +201,20 @@ test('CJK width, wrapping, and sanitization follow terminal cells', () => {
   assert.equal(displayWidth('hello'), 5)
   assert.deepEqual(wrapText('你好世界', 4), ['你好', '世界'])
   assert.equal(sanitizeText('\u001b[31mred\u001b[0m'), 'red')
+})
+
+test('attachment chips render above the input box without changing frame height', () => {
+  let state = createTuiState(snapshot)
+  state = attachImage(state, {
+    type: 'image',
+    mediaType: 'image/png',
+    data: 'AA==',
+    name: 'photo.png',
+  })
+  const frame = renderFrame(state, { width: 80, height: 24, color: false })
+  assert.match(frame, /▣ 1 photo\.png/)
+  assert.match(frame, /Backspace 移除最后一张/)
+  assert.equal(frame.split('\n').length, 24)
 })
 
 test('the hardware cursor tracks the input position for IME preedit', () => {

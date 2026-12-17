@@ -41,7 +41,7 @@ CLI 不是“一串要背的命令”，而是一个**进程接口**。任何 CL
 node bin/acd.js --help
 
 # 2. 用显式配置运行，确认配置优先级
-node --env-file-if-exists=.env bin/acd.js --config cordis.yml "抓取主题并输出数据路径"
+node --env-file-if-exists=.env bin/acd.js --config profiles/cordis.yml "抓取主题并输出数据路径"
 
 # 3. 检查退出码
 node --env-file-if-exists=.env bin/acd.js "..." ; echo "exit=$?"
@@ -56,7 +56,7 @@ node scripts/crawl-summary.mjs --all
 **这一阶段要能回答：**
 
 - 不带参数时它做什么？返回什么退出码？
-- 配置来自 `cordis.yml`、环境变量还是命令行？谁覆盖谁？
+- 配置来自 `profiles/cordis.yml`、环境变量还是命令行？谁覆盖谁？
 - 数据写到哪里？日志写到哪里？两者是否混在 stdout？
 - 失败时是抛异常、打印日志，还是静默返回 0？
 
